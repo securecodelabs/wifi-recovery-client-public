@@ -13,7 +13,7 @@ pub async fn run(options: Options) -> Result<u8> {
     let api = Api::new(&options.server)?;
     let value = match options.command {
         Action::Info { watch: true } => {
-            return watch(&api, None, options.json, options.interval).await;
+            return watch(&api, None, options.json, options.details, options.interval).await;
         }
         Action::Info { watch: false } => {
             let ready = api.get("readyz").await?;
@@ -39,6 +39,7 @@ pub async fn run(options: Options) -> Result<u8> {
                 &api,
                 Some(api.resolve(&id).await?),
                 options.json,
+                options.details,
                 options.interval,
             )
             .await;
@@ -63,7 +64,7 @@ pub async fn run(options: Options) -> Result<u8> {
             json!({"deleted":id})
         }
     };
-    output::print(&value, options.json)?;
+    output::print(&value, options.json, options.details)?;
     Ok(0)
 }
 
@@ -76,25 +77,37 @@ async fn mutation(api: &Api, id: &str, action: &str) -> Result<Value> {
     Ok(value)
 }
 
-async fn watch(api: &Api, id: Option<Uuid>, json: bool, interval: f64) -> Result<u8> {
+async fn watch(
+    api: &Api,
+    id: Option<Uuid>,
+    json: bool,
+    details: bool,
+    interval: f64,
+) -> Result<u8> {
     tokio::select! {
-        result = poll(api, id, json, Duration::from_secs_f64(interval)) => result,
+        result = poll(api, id, json, details, Duration::from_secs_f64(interval)) => result,
         _ = tokio::signal::ctrl_c() => Ok(130),
     }
 }
 
-async fn poll(api: &Api, id: Option<Uuid>, json: bool, interval: Duration) -> Result<u8> {
+async fn poll(
+    api: &Api,
+    id: Option<Uuid>,
+    json: bool,
+    details: bool,
+    interval: Duration,
+) -> Result<u8> {
     loop {
         let system = api.system().await?;
         if let Some(id) = id {
             let job = api.job(id).await?;
             let exit = terminal(&job)?;
-            output::print(&json!({"job":job,"system":system}), json)?;
+            output::print(&json!({"job":job,"system":system}), json, details)?;
             if let Some(exit) = exit {
                 return Ok(exit);
             }
         } else {
-            output::print(&system, json)?;
+            output::print(&system, json, details)?;
         }
         tokio::time::sleep(interval).await;
     }

@@ -22,11 +22,55 @@ wifi-recovery-client result JOB_ID --output result.json
 wifi-recovery-client delete JOB_ID --yes
 ```
 
-`--json` produces JSON; watches produce one JSON snapshot per line. `--interval` sets polling seconds (0.1-3600, default 2). Full UUIDs are preserved in output. An unambiguous prefix of at least four characters can be used for job commands. Lists fetch every page.
+`--json` produces unchanged API JSON; watches produce one JSON snapshot per line.
+`--interval` sets polling seconds (0.1-3600, default 2). Compact job reports show
+the first eight ID characters; `--details` and `--json` retain full UUIDs. An
+unambiguous prefix of at least four characters can be used for job commands.
+Lists fetch every page. `--details` and `--json` are separate, mutually exclusive modes.
 
 Runtime accepts 0-86400 whole seconds or `s`, `m`, `h` suffixes (up to `24h`). Zero runtime/limit means unlimited. Input must be a regular file of 1 byte to 8 MiB; the server may configure a lower limit. `submit --request-id UUID` binds retries to the input and normalized settings; the server rejects different content or reuse after deletion. Submissions are not automatically retried. Stopping is explicit: Ctrl+C exits the local watch without stopping the server job. Failed polling also leaves server work unchanged.
 
-Combined watch output includes pattern, stage, progress, start times in UTC, attempt and total durations, estimates, latest batch candidate, kH/s, CPU, RAM, GPU load and VRAM. kH/s is the engine's run-average PBKDF2 derivation throughput; candidates/s is a separate measurement. Missing/stale values remain unknown. JSON timestamps retain Unix milliseconds. Terminal control characters are escaped.
+Job status and watch output default to a compact report with the input, pattern,
+percentage complete, recovered count, average candidates/s, active elapsed time,
+estimated remaining search time and **latest batch candidate** as text. Incremental
+lengths and configured limits remain visible. Estimates describe exhausting the
+search range; a match can finish the job earlier. Estimated end times use the
+client's local time zone with an explicit UTC offset, falling back to labelled UTC
+when the local offset is unavailable.
+
+```powershell
+& $client status $job.id
+& $client status $job.id --details
+& $client status $job.id --json
+```
+
+`--details` includes exact counts, candidate hex, UTC timestamps, attempt timing,
+resume diagnostics and, for watches, CPU/RAM/GPU resources. kH/s in this view is
+PBKDF2 derivation throughput, a separate measurement from candidates/s. Compact
+reports show resume information only for stopped, interrupted or limit-reached
+jobs. Delayed updates suppress speed and completion estimates; an existing latest
+candidate remains the last reported batch. Missing estimates display `Calculating...`.
+JSON timestamps retain Unix milliseconds. Terminal control characters are escaped
+in both human-readable modes. These presentation options do not change job state.
+
+`result` also defaults to a readable report: recovered record count, network,
+password and verification status for each match, plus available run time and
+percentage tested. Run time covers the latest engine attempt, not cumulative job
+time. Empty or partial results remain clearly identified by the job state and
+recovered count. Passwords and network names use quoted, escaped UTF-8 text decoded
+from their bytes; the surrounding quotes are not part of the password. Non-UTF-8
+values are explicitly labelled hexadecimal instead of replacing their bytes.
+
+```powershell
+& $client result $job.id
+& $client result $job.id --details
+& $client result $job.id --json
+```
+
+For results, `--details` adds full identities, exact counts, available engine/device
+information and password/SSID hex. `--json` retains the complete API result,
+including raw hash records. `result --output result.json` always exports that full
+JSON object, independently of the console view.
 
 Results are checked for the requested job identity and verified password structure before display/export. Export creates a new file and refuses to overwrite an existing path. `--version`, `--help` and `--licenses` work without connecting to a server. License notices are embedded so distribution remains executable-only.
 

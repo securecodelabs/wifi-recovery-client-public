@@ -14,6 +14,9 @@ pub struct Options {
     pub server: String,
     #[arg(long, global = true)]
     pub json: bool,
+    /// Show detailed job and recovery-result reports.
+    #[arg(long, global = true, conflicts_with = "json")]
+    pub details: bool,
     #[arg(long, default_value="2", global=true, value_parser=interval)]
     pub interval: f64,
     #[command(subcommand)]
@@ -141,6 +144,24 @@ fn duration(text: &str) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn details_is_available_on_job_commands_but_json_remains_a_separate_mode() {
+        for action in ["status", "watch"] {
+            assert!(
+                Options::try_parse_from(["client", action, "1234", "--details"])
+                    .unwrap()
+                    .details
+            );
+            assert!(
+                Options::try_parse_from(["client", "--details", action, "1234"])
+                    .unwrap()
+                    .details
+            );
+            assert!(
+                Options::try_parse_from(["client", action, "1234", "--details", "--json"]).is_err()
+            );
+        }
+    }
     #[test]
     fn increment_flags_validate_bounds_and_preserve_legacy_requests() {
         for command in [

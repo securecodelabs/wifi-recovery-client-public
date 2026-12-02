@@ -251,6 +251,84 @@ fn submission_and_verified_export_do_not_overwrite_files() {
 }
 
 #[test]
+fn result_views_are_read_only_and_json_exports_remain_complete() {
+    let value: Value = serde_json::from_str(include_str!("fixtures/result-v1.json")).unwrap();
+    let path = format!("/v1/jobs/{ID}/result");
+    let (url, worker) = server(vec![
+        exchange("GET", &path, value.clone()),
+        exchange("GET", &path, value.clone()),
+        exchange("GET", &path, value.clone()),
+    ]);
+    let directory = tempfile::tempdir().unwrap();
+    let export = directory.path().join("result.json");
+    for details in [false, true] {
+        let mut command = Command::new(client_executable());
+        command.args(["--server", &url, "result", ID]);
+        if details {
+            command.arg("--details");
+        } else {
+            command.args(["--output", export.to_str().unwrap()]);
+        }
+        let reply = command.output().unwrap();
+        assert!(
+            reply.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reply.stderr)
+        );
+        let text = String::from_utf8(reply.stdout).unwrap();
+        assert!(text.contains("\"Synthetic Lab\""));
+        assert!(text.contains("\"ABCDEF12\""));
+        assert!(text.contains("1 of 1 records"));
+        assert!(text.contains("Verified"));
+        assert_eq!(text.contains("4142434445463132"), details);
+        assert_eq!(text.contains("Engine job"), details);
+        assert!(serde_json::from_str::<Value>(&text).is_err());
+    }
+    assert_eq!(successful(call(&url, &["result", ID])), value);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(export).unwrap()).unwrap(),
+        value
+    );
+    worker.join().unwrap();
+}
+
+#[test]
+fn invalid_results_are_neither_displayed_nor_exported() {
+    let value: Value = serde_json::from_str(include_str!("fixtures/result-v1.json")).unwrap();
+    let mut wrong_job = value.clone();
+    wrong_job["job_id"] = "87654321-4321-4321-8321-cba987654321".into();
+    let mut unverified = value.clone();
+    unverified["engine_result"]["matches"][0]["verified"] = false.into();
+    let mut invalid_password = value;
+    invalid_password["engine_result"]["matches"][0]["password_hex"] = "bad-hex".into();
+    let path = format!("/v1/jobs/{ID}/result");
+    let (url, worker) = server(vec![
+        exchange("GET", &path, wrong_job),
+        exchange("GET", &path, unverified),
+        exchange("GET", &path, invalid_password),
+    ]);
+    let directory = tempfile::tempdir().unwrap();
+    let export = directory.path().join("result.json");
+    for _ in 0..3 {
+        let reply = Command::new(client_executable())
+            .args([
+                "--server",
+                &url,
+                "result",
+                ID,
+                "--output",
+                export.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(reply.status.code(), Some(1));
+        assert!(reply.stdout.is_empty());
+        assert!(!export.exists());
+    }
+    worker.join().unwrap();
+}
+
+#[test]
 fn incremental_preview_submission_and_display_use_the_same_range() {
     let directory = tempfile::tempdir().unwrap();
     let input = directory.path().join("synthetic.hc22000");
@@ -310,7 +388,7 @@ fn incremental_preview_submission_and_display_use_the_same_range() {
     assert!(
         String::from_utf8(output.stdout)
             .unwrap()
-            .contains("Incremental password lengths (bytes): 8..10")
+            .contains("8–10 bytes (incremental)")
     );
     worker.join().unwrap();
 }
@@ -461,8 +539,76 @@ fn human_status_escapes_terminal_control_characters() {
     assert!(reply.status.success());
     assert!(!reply.stdout.contains(&27));
     let text = String::from_utf8(reply.stdout).unwrap();
-    assert!(text.contains("Pattern:") && text.contains("kH/s (engine run average):"));
+    assert!(text.contains("Pattern") && !text.contains("kH/s (engine run average):"));
     assert!(text.contains("\\u{1b}[31m"));
+}
+
+#[test]
+fn compact_and_detailed_status_are_read_only_and_json_keeps_the_complete_job() {
+    let mut value = job();
+    value["state"] = "running".into();
+    value["search"]["runtime_seconds"] = 0.into();
+    value["progress"]["fresh"] = true.into();
+    value["progress"]["fraction"] = 0.125.into();
+    value["progress"]["candidate_text"] = "ABCDEF12".into();
+    value["progress"]["candidate_hex"] = "4142434445463132".into();
+    value["progress"]["candidates_per_second"] = 123456.0.into();
+    let path = format!("/v1/jobs/{ID}");
+    let (url, worker) = server(vec![
+        exchange("GET", &path, value.clone()),
+        exchange("GET", &path, value.clone()),
+        exchange("GET", &path, value.clone()),
+    ]);
+    for details in [false, true] {
+        let mut command = Command::new(client_executable());
+        command.args(["--server", &url, "status", ID]);
+        if details {
+            command.arg("--details");
+        }
+        let reply = command.output().unwrap();
+        assert!(
+            reply.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reply.stderr)
+        );
+        let text = String::from_utf8(reply.stdout).unwrap();
+        assert!(text.contains("Latest batch candidate: ABCDEF12"));
+        assert_eq!(text.contains("4142434445463132"), details);
+        assert_eq!(text.contains("Created / first started (UTC)"), details);
+        assert_eq!(text.contains("Resume available:"), details);
+        if !details {
+            assert!(text.contains("12.5% complete"));
+            assert!(text.contains("123k candidates/s average"));
+        }
+    }
+    assert_eq!(successful(call(&url, &["status", ID])), value);
+    worker.join().unwrap();
+}
+
+#[test]
+fn watch_uses_the_compact_job_view_and_details_include_resources() {
+    let mut finished = job();
+    finished["progress"]["candidate_text"] = "ABCDEF12".into();
+    let path = format!("/v1/jobs/{ID}");
+    let (url, worker) = server(vec![
+        exchange("GET", "/v1/system", system()),
+        exchange("GET", &path, finished.clone()),
+        exchange("GET", "/v1/system", system()),
+        exchange("GET", &path, finished),
+    ]);
+    for details in [false, true] {
+        let mut command = Command::new(client_executable());
+        command.args(["--server", &url, "watch", ID]);
+        if details {
+            command.arg("--details");
+        }
+        let reply = command.output().unwrap();
+        assert!(reply.status.success());
+        let text = String::from_utf8(reply.stdout).unwrap();
+        assert!(text.contains("Latest batch candidate: ABCDEF12"));
+        assert_eq!(text.contains("RAM used/available/total"), details);
+    }
+    worker.join().unwrap();
 }
 
 #[test]

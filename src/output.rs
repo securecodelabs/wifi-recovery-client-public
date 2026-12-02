@@ -4,6 +4,10 @@ use serde_json::Value;
 use std::{io::Write, path::Path};
 use uuid::Uuid;
 
+mod human;
+mod recovery_result;
+mod status;
+
 pub fn escaped(text: &str) -> String {
     text.chars()
         .flat_map(|c| {
@@ -37,15 +41,19 @@ fn timestamp(value: &Value, name: &str) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-pub fn print(value: &Value, json: bool) -> Result<()> {
+pub fn print(value: &Value, json: bool, details: bool) -> Result<()> {
     let mut output = std::io::stdout().lock();
     if json {
         writeln!(output, "{}", serde_json::to_string(value)?)?;
+    } else if value.get("engine_result").is_some() {
+        recovery_result::render(value, details, &mut output)?;
     } else if value.get("job").is_some() {
-        job(&value["job"], &mut output)?;
-        resources(&value["system"], &mut output)?;
+        job(&value["job"], details, &mut output)?;
+        if details {
+            resources(&value["system"], &mut output)?;
+        }
     } else if value.get("search").is_some() {
-        job(value, &mut output)?;
+        job(value, details, &mut output)?;
     } else if value.get("resources").is_some() {
         resources(value, &mut output)?;
     } else {
@@ -66,7 +74,15 @@ fn incremental_lengths(search: &Value, output: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-fn job(value: &Value, output: &mut impl Write) -> Result<()> {
+fn job(value: &Value, details: bool, output: &mut impl Write) -> Result<()> {
+    if details {
+        job_details(value, output)
+    } else {
+        status::job(value, output)
+    }
+}
+
+fn job_details(value: &Value, output: &mut impl Write) -> Result<()> {
     writeln!(output, "{}  {}", field(value, "id"), field(value, "state"))?;
     writeln!(
         output,
