@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 — 2026-12-02
+
+- Make status and watch reports compact by default, with readable durations, labelled local completion times and the latest batch candidate.
+- Display recovered passwords and network names as quoted, escaped text decoded from their bytes; label non-UTF-8 values explicitly as hexadecimal.
+- Add `--details` for full status and result diagnostics. Preserve complete API JSON with `--json` and result-file exports.
+- Support explicit incremental pattern ranges in preview and submission, with range information in status and watch reports. The API and engine must also support incremental searches.
+- Test all report modes against real local HTTP exchanges, including malformed results, safe exports, stale progress and terminal escaping.
+
+HTTP contract v1 remains unchanged. This release publishes Windows and Linux amd64 executables with embedded license notices and SHA-256 checksums.
+
 ## 0.1.1 — 2026-11-24
 
 - Require complete job responses and reject a UUID that differs from the requested job.

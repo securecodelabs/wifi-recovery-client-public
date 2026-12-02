@@ -2,7 +2,7 @@
 
 A Rust command-line client for HTTP contract v1 of `wifi-recovery-api`. It submits HC22000 pattern searches, monitors jobs and Linux/AMD resources, stops and resumes work, and exports verified results. There are no login or token commands and no full-screen TUI.
 
-The product is one executable, `wifi-recovery-client` (Windows: `.exe`). There are no Docker files, images, installers or service definitions. Both Windows and Linux amd64 are supported. Download the Linux amd64 executable and checksum from [GitHub Releases](https://github.com/securecodelabs/wifi-recovery-client-public/releases); Windows users can build the same source with Cargo.
+The product is one executable, `wifi-recovery-client` (Windows: `.exe`). There are no Docker files, images, installers or service definitions. Download the Windows or Linux amd64 executable and checksum from [GitHub Releases](https://github.com/securecodelabs/wifi-recovery-client-public/releases), or build the same source with Cargo.
 
 ## Commands
 
@@ -88,8 +88,8 @@ Results are checked for the requested job identity and verified password structu
 
 ## Variable-length patterns
 
-Build the updated client, API and engine to use incremental searches; the
-existing published artifacts do not include this feature.
+Incremental searches require an API and engine that also support incremental
+patterns. Update those components before submitting an incremental search.
 
 ```sh
 wifi-recovery-client pattern preview 'Home?d?d?d?d?d?d' --increment --increment-min 8 --increment-max 10
