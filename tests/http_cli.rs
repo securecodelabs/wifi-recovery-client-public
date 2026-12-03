@@ -359,6 +359,40 @@ fn invalid_results_are_neither_displayed_nor_exported() {
     worker.join().unwrap();
 }
 
+#[tokio::test]
+async fn large_verified_results_cross_the_old_response_limit() {
+    let mut value: Value = serde_json::from_str(include_str!("fixtures/result-v2.json")).unwrap();
+    let mut found = value["engine_result"]["matches"][0].clone();
+    found["password_hex"] = "00".repeat(63).into();
+    found["password_display"] = "\\x00".repeat(63).into();
+    found["ssid_hex"] = "00".repeat(32).into();
+    found["ssid_display"] = "\\x00".repeat(32).into();
+    let matches: Vec<Value> = (0..40_000)
+        .map(|line| {
+            let mut item = found.clone();
+            item["line"] = (line + 1).into();
+            item["record_id"] = format!("{line:064x}").into();
+            item
+        })
+        .collect();
+    value["engine_result"]["total_records"] = 40_000.into();
+    value["engine_result"]["recovered"] = 40_000.into();
+    value["engine_result"]["matches"] = matches.into();
+    let bytes = serde_json::to_vec(&value).unwrap().len();
+    assert!(bytes > 32 * 1024 * 1024);
+    assert!(bytes < wifi_recovery_client::contract::RESULT_LIMIT);
+    let path = format!("/v2/jobs/{ID}/result");
+    let (url, worker) = server(vec![exchange("GET", &path, value)]);
+    let api = wifi_recovery_client::api::Api::new(&url).unwrap();
+    let result = api.get(&path).await.unwrap();
+    wifi_recovery_client::output::validate_result(&result, ID.parse().unwrap()).unwrap();
+    assert_eq!(
+        result["engine_result"]["matches"].as_array().unwrap().len(),
+        40_000
+    );
+    worker.join().unwrap();
+}
+
 #[test]
 fn incremental_preview_submission_and_display_use_the_same_range() {
     let directory = tempfile::tempdir().unwrap();

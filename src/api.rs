@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::time::Duration;
 use uuid::Uuid;
 
+const RESPONSE_LIMIT: usize = 32 * 1024 * 1024;
+
 pub struct Api {
     client: Client,
     root: Url,
@@ -47,7 +49,12 @@ impl Api {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        decode(request.send().await?).await
+        let limit = if path.ends_with("/result") {
+            contract::RESULT_LIMIT
+        } else {
+            RESPONSE_LIMIT
+        };
+        decode(request.send().await?, limit).await
     }
 
     pub async fn get(&self, path: &str) -> Result<Value> {
@@ -88,6 +95,7 @@ impl Api {
                 .multipart(form)
                 .send()
                 .await?,
+            RESPONSE_LIMIT,
         )
         .await?;
         ensure!(value["schema"] == 2, "Unsupported preview schema");
@@ -111,7 +119,7 @@ impl Api {
         if let Some(key) = submission.request_id {
             request = request.header("Idempotency-Key", key.to_string());
         }
-        let value = decode(request.send().await?).await?;
+        let value = decode(request.send().await?, RESPONSE_LIMIT).await?;
         contract::job(&value)?;
         Ok(value)
     }
@@ -160,13 +168,14 @@ impl Api {
     }
 }
 
-async fn decode(mut response: Response) -> Result<Value> {
+async fn decode(mut response: Response, limit: usize) -> Result<Value> {
     let status = response.status();
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         ensure!(
-            bytes.len() + chunk.len() <= 32 * 1024 * 1024,
-            "API response exceeded 32 MiB"
+            bytes.len() + chunk.len() <= limit,
+            "API response exceeded {} MiB",
+            limit / (1024 * 1024)
         );
         bytes.extend_from_slice(&chunk);
     }

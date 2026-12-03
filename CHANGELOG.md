@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 — 2026-12-03
+
+- Validate and display results for up to 100,000 records, matching the engine/API.
+- Allow result responses up to 128 MiB; retain the 32 MiB limit for other responses.
+- Cover record boundaries and large verified HTTP responses in regression tests.
+
 ## 0.3.0 — 2026-12-03
 
 - Move to clean HTTP contract v2 with no v1 routes, aliases or storage migration.

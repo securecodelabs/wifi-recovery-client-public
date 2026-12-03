@@ -1,6 +1,6 @@
 # WiFi recovery CLI
 
-Version **0.3.0**. See the [matched v2 releases, examples and upgrade procedure](docs/v2-release.md).
+Version **0.3.1**. See the [matched v2 releases, examples and upgrade procedure](docs/v2-release.md).
 
 A Rust command-line client for HTTP contract v2 of `wifi-recovery-api`. It submits explicit HC22000 wordlist, mask, append and prepend searches, monitors jobs and Linux/AMD resources, stops and resumes work, and exports verified results. There are no login or token commands and no full-screen TUI.
 
@@ -73,6 +73,10 @@ For results, `--details` adds full identities, exact counts, available engine/de
 information and password/SSID hex. `--json` retains the complete API result,
 including raw hash records. `result --results-file result.json` always exports that full
 JSON object, independently of the console view.
+
+Results support the engine's 100,000-record ceiling, including partial recovery.
+Result responses are bounded at 128 MiB; other responses remain bounded at 32 MiB.
+The independent input upload byte limit still applies.
 
 Results are checked for the requested job identity and verified password structure before display/export. Export creates a new file and refuses to overwrite an existing path. `--version`, `--help` and `--licenses` work without connecting to a server. License notices are embedded so distribution remains executable-only.
 
