@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+// Same bounds as engine admission and the API's result reader.
+pub const MAX_RECORDS: usize = 100_000;
+pub const RESULT_LIMIT: usize = 128 * 1024 * 1024;
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Search {

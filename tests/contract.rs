@@ -25,7 +25,11 @@ fn result_validation_rejects_invalid_record_counts_and_unverified_passwords() {
         "schema":2,"total_records":1,"recovered":1,
         "matches":[{"verified":true,"password_hex":hex::encode("password")}]}});
     assert!(wifi_recovery_client::output::validate_result(&result, id).is_ok());
-    for total in [0, 10001] {
+    for total in [10_000, 10_001, 100_000] {
+        result["engine_result"]["total_records"] = total.into();
+        assert!(wifi_recovery_client::output::validate_result(&result, id).is_ok());
+    }
+    for total in [0, 100_001] {
         result["engine_result"]["total_records"] = total.into();
         assert!(wifi_recovery_client::output::validate_result(&result, id).is_err());
     }

@@ -355,7 +355,7 @@ pub fn validate_result(value: &Value, id: Uuid) -> Result<()> {
     let engine = result.engine_result;
     ensure!(
         engine.schema == 2
-            && (1..=10000).contains(&engine.total_records)
+            && (1..=crate::contract::MAX_RECORDS).contains(&engine.total_records)
             && engine.recovered == engine.matches.len()
             && engine.recovered <= engine.total_records,
         "Invalid verified result counts"
