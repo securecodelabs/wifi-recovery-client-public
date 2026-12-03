@@ -1,4 +1,8 @@
-# Local validation — 2026-11-24
+# Historical v1 validation — 2026-11-24
+
+This report applies only to the initial v1 release. For the current implementation,
+see [v2 releases and validation](v2-release.md). Do not use the historical hashes,
+runtime paths or test counts below as v2 release evidence.
 
 Implementation source: `9b4db82c20b21d88e958903e9a58e82178f51d72`. Subsequent documentation commits do not change the executable. Version: 0.1.0; Rust: 1.93.0. This report records local validation before repository publication. The v0.1.0 release uses the Linux executable identified below; release notes identify the final source revision and hosted CI run.
 

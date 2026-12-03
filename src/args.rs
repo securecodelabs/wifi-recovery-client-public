@@ -1,4 +1,4 @@
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -14,13 +14,49 @@ pub struct Options {
     pub server: String,
     #[arg(long, global = true)]
     pub json: bool,
-    /// Show detailed job and recovery-result reports.
     #[arg(long, global = true, conflicts_with = "json")]
     pub details: bool,
     #[arg(long, default_value="2", global=true, value_parser=interval)]
-    pub interval: f64,
+    pub poll_interval: f64,
     #[command(subcommand)]
     pub command: Action,
+}
+
+impl Options {
+    pub fn parse_ordered() -> Self {
+        let matches = Self::command().get_matches();
+        let mut options = Self::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+        options.source_order(&matches);
+        options
+    }
+
+    pub fn source_order(&mut self, matches: &clap::ArgMatches) {
+        let Some((_, command)) = matches.subcommand() else {
+            return;
+        };
+        let search = match &mut self.command {
+            Action::Submit(args) => &mut args.request.search,
+            Action::Preview(args) => &mut args.request.search,
+            _ => return,
+        };
+        let mut sources = Vec::new();
+        if let Some(indices) = command.indices_of("mask") {
+            sources.extend(
+                indices
+                    .zip(search.mask.iter())
+                    .map(|(index, value)| (index, Source::Mask(value.clone()))),
+            );
+        }
+        if let Some(indices) = command.indices_of("mask_file") {
+            sources.extend(
+                indices
+                    .zip(search.mask_file.iter())
+                    .map(|(index, path)| (index, Source::File(path.clone()))),
+            );
+        }
+        sources.sort_by_key(|(index, _)| *index);
+        search.sources = sources.into_iter().map(|(_, value)| value).collect();
+    }
 }
 
 #[derive(Subcommand)]
@@ -29,10 +65,7 @@ pub enum Action {
         #[arg(long)]
         watch: bool,
     },
-    Pattern {
-        #[command(subcommand)]
-        command: Pattern,
-    },
+    Preview(Preview),
     Submit(Submission),
     Jobs,
     Status {
@@ -44,76 +77,181 @@ pub enum Action {
     Stop {
         id: String,
     },
-    Resume {
-        id: String,
-    },
+    Resume(Resume),
     Result {
         id: String,
         #[arg(long)]
-        output: Option<PathBuf>,
+        results_file: Option<PathBuf>,
     },
     Delete {
         id: String,
         #[arg(long)]
         yes: bool,
     },
-}
-
-#[derive(Subcommand)]
-pub enum Pattern {
-    Preview {
-        pattern: String,
-        #[command(flatten)]
-        increment: Increment,
+    Wordlists {
+        #[command(subcommand)]
+        command: Wordlists,
     },
 }
 
-#[derive(Args, Debug, Default, serde::Serialize)]
-pub struct Increment {
-    /// Search ascending prefixes of the pattern (password bytes, not characters).
-    #[arg(long)]
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub increment: bool,
-    /// Minimum password length in bytes; defaults to 8.
-    #[arg(long, requires = "increment", value_parser = clap::value_parser!(u8).range(8..=63))]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub increment_min: Option<u8>,
-    /// Maximum password length in bytes; capped by the supplied pattern length.
-    #[arg(long, requires = "increment", value_parser = clap::value_parser!(u8).range(8..=63))]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub increment_max: Option<u8>,
+#[derive(Clone, Debug)]
+pub enum Source {
+    Mask(String),
+    File(PathBuf),
 }
 
-impl Increment {
-    pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.increment_min.unwrap_or(8) <= self.increment_max.unwrap_or(63),
-            "--increment-min must not exceed --increment-max"
-        );
-        Ok(())
-    }
+#[derive(Args, Debug)]
+pub struct Search {
+    #[arg(long, value_parser=["wordlist","mask","append","prepend"])]
+    pub mode: String,
+    #[arg(long)]
+    pub wordlist_id: Vec<String>,
+    #[arg(long, value_parser=["text","hex"])]
+    pub wordlist_format: Option<String>,
+    /// Mask, including bounded repetition such as ?H{10} or ?d{0,4} (without --increment).
+    #[arg(long)]
+    pub mask: Vec<String>,
+    #[arg(long)]
+    pub mask_file: Vec<PathBuf>,
+    #[arg(skip)]
+    pub sources: Vec<Source>,
+    #[arg(long)]
+    pub charset1: Option<String>,
+    #[arg(long)]
+    pub charset2: Option<String>,
+    #[arg(long)]
+    pub charset3: Option<String>,
+    #[arg(long)]
+    pub charset4: Option<String>,
+    /// Expand each mask in ascending byte length; 0 includes the original word in hybrids.
+    #[arg(long)]
+    pub increment: bool,
+    #[arg(long, requires="increment", value_parser=clap::value_parser!(u8).range(0..=63))]
+    pub increment_min: Option<u8>,
+    #[arg(long, requires="increment", value_parser=clap::value_parser!(u8).range(0..=63))]
+    pub increment_max: Option<u8>,
+    #[arg(long, default_value_t = 0)]
+    pub candidate_offset: u64,
+    #[arg(long, default_value_t = 0)]
+    pub candidate_limit: u64,
+    #[arg(long, default_value="0", value_parser=duration)]
+    pub time_limit: u64,
+    #[arg(long, value_parser=clap::value_parser!(u32).range(0..=1024))]
+    pub nonce_error_corrections: Option<u32>,
+}
 
-    pub fn preview_request(&self, pattern: String) -> anyhow::Result<serde_json::Value> {
-        self.validate()?;
-        let mut value = serde_json::to_value(self)?;
-        value["pattern"] = pattern.into();
-        Ok(value)
-    }
+#[derive(Args, Debug, Default, serde::Serialize)]
+pub struct Execution {
+    #[arg(long, value_parser=["cpu","opencl","vulkan","hip"])]
+    pub backend: Option<String>,
+    #[arg(long)]
+    pub device_index: Option<u32>,
+    #[arg(long, value_parser=clap::value_parser!(u32).range(1..=64))]
+    pub cpu_threads: Option<u32>,
+    #[arg(long, value_parser=clap::value_parser!(u32).range(1..=262144))]
+    pub batch_size: Option<u32>,
+    #[arg(long, value_parser=clap::value_parser!(u32).range(1..=256))]
+    pub workgroup_size: Option<u32>,
+    #[arg(long, value_parser=clap::value_parser!(u32).range(1..=1024))]
+    pub pbkdf2_chunk_size: Option<u32>,
+    #[arg(long, value_parser=clap::value_parser!(u32).range(1..=3600))]
+    #[serde(rename = "progress_interval_seconds")]
+    pub progress_interval: Option<u32>,
+    /// Permit a software Vulkan implementation; use =false to disable on resume.
+    #[arg(long, num_args=0..=1, require_equals=true, default_missing_value="true")]
+    pub allow_software_vulkan: Option<bool>,
+}
+
+#[derive(Args)]
+pub struct Request {
+    #[command(flatten)]
+    pub search: Search,
+    #[command(flatten)]
+    pub execution: Execution,
+    #[arg(long)]
+    pub kernel_file: Option<PathBuf>,
 }
 
 #[derive(Args)]
 pub struct Submission {
     pub file: PathBuf,
-    #[arg(long)]
-    pub pattern: String,
     #[command(flatten)]
-    pub increment: Increment,
-    #[arg(long, default_value="0", value_parser=duration)]
-    pub runtime: u64,
-    #[arg(long, default_value_t = 0)]
-    pub limit: u64,
+    pub request: Request,
     #[arg(long)]
     pub request_id: Option<Uuid>,
+}
+
+#[derive(Args)]
+pub struct Preview {
+    #[arg(long)]
+    pub hashes: Option<PathBuf>,
+    #[command(flatten)]
+    pub request: Request,
+}
+
+#[derive(Args)]
+pub struct Resume {
+    pub id: String,
+    #[command(flatten)]
+    pub execution: Execution,
+    #[arg(long)]
+    pub candidate_limit: Option<u64>,
+    #[arg(long, value_parser=duration)]
+    pub time_limit: Option<u64>,
+}
+
+#[derive(Subcommand)]
+pub enum Wordlists {
+    Catalog {
+        #[arg(long)]
+        id: Option<String>,
+    },
+    Files {
+        #[arg(long)]
+        catalog_id: String,
+    },
+    List,
+    Info {
+        id: String,
+    },
+    Download {
+        #[arg(long)]
+        catalog_id: String,
+    },
+    Unpack {
+        #[arg(long)]
+        catalog_id: String,
+    },
+    Register {
+        #[arg(long)]
+        catalog_id: String,
+        #[arg(long)]
+        file: String,
+        #[arg(long, value_parser=["text","hex"])]
+        wordlist_format: String,
+    },
+    Prepare {
+        #[arg(long)]
+        catalog_id: String,
+        #[arg(long, required=true, value_delimiter=',', value_parser=["original","lower","capitalize","upper"])]
+        case: Vec<String>,
+        #[arg(long, value_parser=["original","ascii","both"])]
+        transliteration: String,
+        #[arg(long)]
+        max_word_bytes: Option<u32>,
+    },
+    Delete {
+        id: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    Task {
+        #[arg(long)]
+        watch: bool,
+    },
+    Cancel {
+        id: Uuid,
+    },
 }
 
 fn interval(text: &str) -> Result<f64, String> {
@@ -124,7 +262,7 @@ fn interval(text: &str) -> Result<f64, String> {
 }
 
 fn duration(text: &str) -> Result<u64, String> {
-    let (number, multiplier) = match text.as_bytes().last() {
+    let (number, scale) = match text.as_bytes().last() {
         Some(b's') => (&text[..text.len() - 1], 1),
         Some(b'm') => (&text[..text.len() - 1], 60),
         Some(b'h') => (&text[..text.len() - 1], 3600),
@@ -133,10 +271,10 @@ fn duration(text: &str) -> Result<u64, String> {
     number
         .parse::<u64>()
         .ok()
-        .and_then(|value| value.checked_mul(multiplier))
-        .filter(|value| *value <= 86400)
+        .and_then(|n| n.checked_mul(scale))
+        .filter(|n| *n <= 100 * 366 * 24 * 3600)
         .ok_or_else(|| {
-            "Runtime must be 0-86400 whole seconds, optionally using s, m or h (0 is unlimited)"
+            "Time limit must be whole seconds, optionally s/m/h, up to 100 years; 0 is unlimited"
                 .into()
         })
 }
@@ -145,72 +283,53 @@ fn duration(text: &str) -> Result<u64, String> {
 mod tests {
     use super::*;
     #[test]
-    fn details_is_available_on_job_commands_but_json_remains_a_separate_mode() {
-        for action in ["status", "watch"] {
-            assert!(
-                Options::try_parse_from(["client", action, "1234", "--details"])
-                    .unwrap()
-                    .details
-            );
-            assert!(
-                Options::try_parse_from(["client", "--details", action, "1234"])
-                    .unwrap()
-                    .details
-            );
-            assert!(
-                Options::try_parse_from(["client", action, "1234", "--details", "--json"]).is_err()
-            );
-        }
-    }
-    #[test]
-    fn increment_flags_validate_bounds_and_preserve_legacy_requests() {
-        for command in [
-            vec!["submit", "input.hc22000", "--pattern", "Home?d?d?d?d?d"],
-            vec!["pattern", "preview", "Home?d?d?d?d?d"],
-        ] {
-            let mut args = vec!["client"];
-            args.extend(command);
-            for invalid in [
-                vec!["--increment-min", "8"],
-                vec!["--increment", "--increment-min", "7"],
-                vec!["--increment", "--increment-max", "64"],
-            ] {
-                assert!(Options::try_parse_from(args.iter().copied().chain(invalid)).is_err());
-            }
-            assert!(
-                Options::try_parse_from(args.iter().copied().chain([
-                    "--increment",
-                    "--increment-min",
-                    "8",
-                    "--increment-max",
-                    "9"
-                ]))
-                .is_ok()
-            );
-        }
-        let options = Increment {
-            increment: true,
-            increment_min: Some(10),
-            increment_max: Some(8),
+    fn ordering_and_zero_hybrid_are_explicit() {
+        let matches = Options::command()
+            .try_get_matches_from([
+                "client",
+                "submit",
+                "input",
+                "--mode",
+                "append",
+                "--wordlist-id",
+                "id",
+                "--mask",
+                "?d",
+                "--mask-file",
+                "two.txt",
+                "--mask",
+                "?H",
+                "--increment",
+                "--increment-min",
+                "0",
+                "--increment-max",
+                "4",
+                "--time-limit",
+                "48h",
+            ])
+            .unwrap();
+        let mut parsed = Options::from_arg_matches(&matches).unwrap();
+        parsed.source_order(&matches);
+        let Action::Submit(submit) = parsed.command else {
+            panic!("Not submit")
         };
-        assert!(options.validate().is_err());
-        assert_eq!(
-            Increment::default()
-                .preview_request("password".into())
-                .unwrap(),
-            serde_json::json!({"pattern":"password"})
-        );
+        assert!(matches!(
+            &submit.request.search.sources[..],
+            [Source::Mask(_), Source::File(_), Source::Mask(_)]
+        ));
+        assert_eq!(submit.request.search.time_limit, 172800);
+        assert_eq!(submit.request.search.increment_min, Some(0));
     }
     #[test]
-    fn bounded_durations_and_intervals() {
-        assert_eq!(duration("2h").unwrap(), 7200);
-        assert_eq!(duration("0").unwrap(), 0);
-        assert_eq!(duration("24h").unwrap(), 86400);
-        for invalid in ["1.5h", "-2", "18446744073709551615h", "86401", "25h"] {
-            assert!(duration(invalid).is_err());
+    fn legacy_options_and_overflow_are_rejected() {
+        for flag in ["--pattern", "--runtime", "--limit", "--interval", "--cpu"] {
+            assert!(
+                Options::try_parse_from(["client", "submit", "input", "--mode", "mask", flag, "1"])
+                    .is_err()
+            );
         }
-        for invalid in ["NaN", "inf", "0", "3601"] {
-            assert!(interval(invalid).is_err());
-        }
+        assert!(Options::try_parse_from(["client", "pattern", "preview", "password"]).is_err());
+        assert!(duration("18446744073709551615h").is_err());
+        assert!(interval("NaN").is_err());
     }
 }

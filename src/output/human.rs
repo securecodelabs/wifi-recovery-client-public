@@ -30,7 +30,7 @@ pub(super) fn compact(number: f64) -> String {
 }
 
 pub(super) fn finish(value: &Value) -> Option<String> {
-    let ms = value.as_u64()?;
+    let ms = crate::contract::count(value)?;
     let date = OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok()?;
     let offset = UtcOffset::local_offset_at(date).unwrap_or(UtcOffset::UTC);
     finish_at(date, offset)

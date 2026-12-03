@@ -26,18 +26,10 @@ fn render(value: &Value, output: &mut impl Write, now: u64) -> Result<()> {
     }
     writeln!(output)?;
     row(output, "File", field(value, "filename"))?;
-    row(output, "Pattern", field(&value["search"], "pattern"))?;
+    row(output, "Pattern", super::search_text(&value["search"]))?;
     stage(value, output)?;
-    if value["search"]["increment"].as_bool() == Some(true) {
-        row(
-            output,
-            "Lengths",
-            format!(
-                "{}–{} bytes (incremental)",
-                field(&value["search"], "increment_min"),
-                field(&value["search"], "increment_max")
-            ),
-        )?;
+    if super::variable_mask_lengths(value) {
+        row(output, "Lengths", resolved_ranges(value))?;
     }
     writeln!(output)?;
     progress(value, output)?;
@@ -48,6 +40,24 @@ fn render(value: &Value, output: &mut impl Write, now: u64) -> Result<()> {
     }
     next_action(value, output)?;
     Ok(())
+}
+
+fn resolved_ranges(value: &Value) -> String {
+    let ranges = value["mask_ranges"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|r| format!("{}–{}", field(r, "minimum"), field(r, "maximum")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_else(|| "unknown".into());
+    if value["search"]["increment"] == true {
+        format!("{ranges} bytes (incremental)")
+    } else {
+        format!("{ranges} mask bytes")
+    }
 }
 
 fn stage(value: &Value, output: &mut impl Write) -> Result<()> {
@@ -70,9 +80,10 @@ fn progress(value: &Value, output: &mut impl Write) -> Result<()> {
         .map(|n| format!("{:.1}% complete", n * 100.0))
         .unwrap_or_else(|| "Waiting for progress".into());
     row(output, "Progress", progress)?;
-    if let (Some(found), Some(total)) =
-        (p["recovered_records"].as_u64(), p["total_records"].as_u64())
-    {
+    if let (Some(found), Some(total)) = (
+        crate::contract::count(&p["recovered_records"]),
+        crate::contract::count(&p["total_records"]),
+    ) {
         row(output, "Recovered", format!("{found} of {total}"))?;
     }
     Ok(())
@@ -100,8 +111,7 @@ fn timing(value: &Value, output: &mut impl Write, now: u64) -> Result<()> {
             row(output, "Est. end", end)?;
         }
     } else if running {
-        let message = p["sample_at_ms"]
-            .as_u64()
+        let message = crate::contract::count(&p["sample_at_ms"])
             .map(|at| {
                 format!(
                     "Updates delayed — last received {} ago",
@@ -115,20 +125,27 @@ fn timing(value: &Value, output: &mut impl Write, now: u64) -> Result<()> {
 }
 
 fn limits(value: &Value, output: &mut impl Write) -> Result<()> {
-    let search = &value["search"];
+    let search = value["attempts"]
+        .as_array()
+        .and_then(|a| a.last())
+        .map(|a| &a["settings"])
+        .unwrap_or(&value["search"]);
     let p = &value["progress"];
     let fresh = value["state"] == "running" && p["fresh"] == true;
     let mut limits = Vec::new();
-    if let Some(seconds) = search["runtime_seconds"].as_u64().filter(|n| *n > 0) {
+    if let Some(seconds) = crate::contract::count(&search["time_limit_seconds"]).filter(|n| *n > 0)
+    {
         let mut text = format!("{} runtime", human::duration(seconds as f64));
         if let Some(remaining) = human::number(&p["runtime_remaining_seconds"]).filter(|_| fresh) {
             text.push_str(&format!(" ({} left)", human::duration(remaining)));
         }
         limits.push(text);
     }
-    if let Some(count) = search["candidate_limit"].as_u64().filter(|n| *n > 0) {
+    if let Some(count) = crate::contract::count(&search["candidate_limit"]).filter(|n| *n > 0) {
         let mut text = format!("{} candidates", human::compact(count as f64));
-        if let Some(remaining) = p["candidate_limit_remaining"].as_u64().filter(|_| fresh) {
+        if let Some(remaining) =
+            crate::contract::count(&p["candidate_limit_remaining"]).filter(|_| fresh)
+        {
             text.push_str(&format!(" ({} left)", human::compact(remaining as f64)));
         }
         limits.push(text);
@@ -140,13 +157,16 @@ fn limits(value: &Value, output: &mut impl Write) -> Result<()> {
 }
 
 fn next_action(value: &Value, output: &mut impl Write) -> Result<()> {
+    let command = value["_command_prefix"]
+        .as_str()
+        .unwrap_or("wifi-recovery-client");
     match value["state"].as_str().unwrap_or("") {
         "stopped" | "interrupted" | "limit_reached" => {
             if value["resume_available"] == true {
                 row(
                     output,
                     "Resume",
-                    format!("wifi-recovery-client resume {}", field(value, "id")),
+                    format!("{command} resume {}", field(value, "id")),
                 )?;
             } else {
                 row(
@@ -159,15 +179,12 @@ fn next_action(value: &Value, output: &mut impl Write) -> Result<()> {
         "recovered" => row(
             output,
             "Next",
-            format!("wifi-recovery-client result {}", field(value, "id")),
+            format!("{command} result {}", field(value, "id")),
         )?,
         "failed" => row(
             output,
             "Details",
-            format!(
-                "wifi-recovery-client status {} --details",
-                field(value, "id")
-            ),
+            format!("{command} status {} --details", field(value, "id")),
         )?,
         "exhausted" => row(
             output,

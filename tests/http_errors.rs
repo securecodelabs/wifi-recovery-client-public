@@ -19,7 +19,7 @@ async fn non_json_errors_retain_the_http_status_and_message() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = thread::spawn(move || serve(listener, status, body));
-        let error = Api::new(&url).unwrap().get("v1/system").await.unwrap_err();
+        let error = Api::new(&url).unwrap().get("v2/system").await.unwrap_err();
         server.join().unwrap();
         assert!(error.to_string().contains(expected), "{error:#}");
     }

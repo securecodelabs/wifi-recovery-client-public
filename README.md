@@ -1,6 +1,8 @@
 # WiFi recovery CLI
 
-A Rust command-line client for HTTP contract v1 of `wifi-recovery-api`. It submits HC22000 pattern searches, monitors jobs and Linux/AMD resources, stops and resumes work, and exports verified results. There are no login or token commands and no full-screen TUI.
+Version **0.3.0**. See the [matched v2 releases, examples and upgrade procedure](docs/v2-release.md).
+
+A Rust command-line client for HTTP contract v2 of `wifi-recovery-api`. It submits explicit HC22000 wordlist, mask, append and prepend searches, monitors jobs and Linux/AMD resources, stops and resumes work, and exports verified results. There are no login or token commands and no full-screen TUI.
 
 The product is one executable, `wifi-recovery-client` (Windows: `.exe`). There are no Docker files, images, installers or service definitions. Download the Windows or Linux amd64 executable and checksum from [GitHub Releases](https://github.com/securecodelabs/wifi-recovery-client-public/releases), or build the same source with Cargo.
 
@@ -11,24 +13,24 @@ Set `WIFI_RECOVERY_URL=http://server:8080`, or pass `--server` to any command.
 ```sh
 wifi-recovery-client info
 wifi-recovery-client info --watch
-wifi-recovery-client pattern preview 'Home?d?d?d?d'
-wifi-recovery-client submit input.hc22000 --pattern 'Home?d?d?d?d' --runtime 2h --limit 0
+wifi-recovery-client preview --mode mask --mask 'Home?d?d?d?d'
+wifi-recovery-client submit input.hc22000 --mode mask --mask 'Home?d?d?d?d' --time-limit 2h --candidate-limit 0
 wifi-recovery-client jobs
 wifi-recovery-client status JOB_ID
 wifi-recovery-client watch JOB_ID
 wifi-recovery-client stop JOB_ID
 wifi-recovery-client resume JOB_ID
-wifi-recovery-client result JOB_ID --output result.json
+wifi-recovery-client result JOB_ID --results-file result.json
 wifi-recovery-client delete JOB_ID --yes
 ```
 
 `--json` produces unchanged API JSON; watches produce one JSON snapshot per line.
-`--interval` sets polling seconds (0.1-3600, default 2). Compact job reports show
+`--poll-interval` sets polling seconds (0.1-3600, default 2). Compact job reports show
 the first eight ID characters; `--details` and `--json` retain full UUIDs. An
 unambiguous prefix of at least four characters can be used for job commands.
 Lists fetch every page. `--details` and `--json` are separate, mutually exclusive modes.
 
-Runtime accepts 0-86400 whole seconds or `s`, `m`, `h` suffixes (up to `24h`). Zero runtime/limit means unlimited. Input must be a regular file of 1 byte to 8 MiB; the server may configure a lower limit. `submit --request-id UUID` binds retries to the input and normalized settings; the server rejects different content or reuse after deletion. Submissions are not automatically retried. Stopping is explicit: Ctrl+C exits the local watch without stopping the server job. Failed polling also leaves server work unchanged.
+Time limits accept nonnegative whole seconds or `s`, `m`, `h` suffixes through 100 years. Zero runtime/limit means unlimited. Input must be a regular file of 1 byte to 8 MiB; the server may configure a lower limit. `submit --request-id UUID` binds retries to the input and normalized settings; the server rejects different content or reuse after deletion. Submissions are not automatically retried. Stopping is explicit: Ctrl+C exits the local watch without stopping the server job. Failed polling also leaves server work unchanged.
 
 Job status and watch output default to a compact report with the input, pattern,
 percentage complete, recovered count, average candidates/s, active elapsed time,
@@ -50,7 +52,7 @@ PBKDF2 derivation throughput, a separate measurement from candidates/s. Compact
 reports show resume information only for stopped, interrupted or limit-reached
 jobs. Delayed updates suppress speed and completion estimates; an existing latest
 candidate remains the last reported batch. Missing estimates display `Calculating...`.
-JSON timestamps retain Unix milliseconds. Terminal control characters are escaped
+V2 u64 timestamps, counts, sizes and offsets are decimal strings; timestamps represent Unix milliseconds. Terminal control characters are escaped
 in both human-readable modes. These presentation options do not change job state.
 
 `result` also defaults to a readable report: recovered record count, network,
@@ -69,7 +71,7 @@ values are explicitly labelled hexadecimal instead of replacing their bytes.
 
 For results, `--details` adds full identities, exact counts, available engine/device
 information and password/SSID hex. `--json` retains the complete API result,
-including raw hash records. `result --output result.json` always exports that full
+including raw hash records. `result --results-file result.json` always exports that full
 JSON object, independently of the console view.
 
 Results are checked for the requested job identity and verified password structure before display/export. Export creates a new file and refuses to overwrite an existing path. `--version`, `--help` and `--licenses` work without connecting to a server. License notices are embedded so distribution remains executable-only.
@@ -88,25 +90,68 @@ Results are checked for the requested job identity and verified password structu
 
 ## Variable-length patterns
 
-Incremental searches require an API and engine that also support incremental
-patterns. Update those components before submitting an incremental search.
+Compact masks work on both `preview` and `submit`, and inside mask files:
 
 ```sh
-wifi-recovery-client pattern preview 'Home?d?d?d?d?d?d' --increment --increment-min 8 --increment-max 10
-wifi-recovery-client submit input.hc22000 --pattern 'Home?d?d?d?d?d?d' --increment --increment-min 8 --increment-max 10 --runtime 2h
+wifi-recovery-client preview --mode append --wordlist-id WORDLIST_ID --mask '?d{0,4}'
+wifi-recovery-client submit input.hc22000 --mode append --wordlist-id WORDLIST_ID --mask '?d{0,4}'
+wifi-recovery-client preview --mode mask --mask '?H{10}'
+```
+
+`{n}` repeats the preceding charset exactly; `{min,max}` uses every length in the
+inclusive range, including zero and leading zeros. `?d{0,4}` gives 11,111 raw
+positions per word; use `--mode prepend` for prefixes. Bounds must be 0–63, and
+the final password must be 8–63 bytes. Built-in and custom charset tokens support
+repetition; literals do not. `?{` and `?}` escape literal braces. Each source
+expands by total length, then left-to-right counts for ties, then rightmost
+position fastest. Limits: 10,000 expanded masks and a 64-bit total keyspace.
+Do not combine repetition with `--increment`. This notation is a wifi-gpu
+extension, not Hashcat syntax. Use matched v2 engine/API/client builds.
+
+Use the matched v2 API and engine for incremental searches.
+
+```sh
+wifi-recovery-client preview --mode mask --mask 'Home?d?d?d?d?d?d' --increment --increment-min 8 --increment-max 10
+wifi-recovery-client submit input.hc22000 --mode mask --mask 'Home?d?d?d?d?d?d' --increment --increment-min 8 --increment-max 10 --time-limit 2h
 ```
 
 This tries `Home` plus four, five and six digits in ascending length order:
 1,110,000 candidates in one job, sharing the attempt's runtime/candidate budget.
-Preview reports per-length and total counts; status/watch display the range.
+Preview reports raw/valid counts and resolved ranges; status/watch display those ranges.
 Resume continues across length boundaries using the original stored settings.
 
-Bounds require `--increment` and must be ordered within 8–63 bytes. The minimum
+Bounds require `--increment` and must be ordered within 8–63 bytes (0–63 for hybrids). The minimum
 defaults to 8 and the maximum to the pattern's length; a larger maximum is
 capped there. Each shorter search uses a prefix of the supplied pattern,
 including literal bytes. UTF-8 literals can be split at byte boundaries. The
 pattern must reach the minimum length and never grows beyond its supplied
 positions. Fixed-length commands retain their existing behavior.
+
+## Wordlists and complete recovery options
+
+Use matched v2 API/engine binaries and fresh server storage; old aliases and v1 interfaces are rejected. Standalone helper formats remain independently versioned.
+
+```sh
+wifi-recovery-client wordlists catalog
+wifi-recovery-client wordlists download --catalog-id libreoffice-lt
+wifi-recovery-client wordlists task --watch
+wifi-recovery-client wordlists prepare --catalog-id libreoffice-lt --case original,capitalize --transliteration both
+wifi-recovery-client wordlists task --watch
+wifi-recovery-client wordlists list
+wifi-recovery-client wordlists info WORDLIST_ID
+wifi-recovery-client preview --mode append --wordlist-id WORDLIST_ID --mask '?d?d?d?d' --increment --increment-min 0 --increment-max 4
+wifi-recovery-client submit input.hc22000 --mode append --wordlist-id WORDLIST_ID --mask '?d?d?d?d' --increment --increment-min 0 --increment-max 4
+```
+
+Preparation returns a registered version; use its ID directly. For other catalog sources use `wordlists unpack --catalog-id ID`, `wordlists files --catalog-id ID`, then `wordlists register --catalog-id ID --file RELATIVE_NAME --wordlist-format text`. Hex-encoded lists use `hex`. `wordlists delete ID --yes` rejects retained versions. Stop/restart does not release job references; explicit job deletion does. `wordlists cancel TASK_ID` cancels the current operation. Ctrl+C only detaches task watching.
+
+One library operation is allowed only with recovery idle. It rejects new admissions/resumes, previews and library-dependent reads as busy. Status/results and task cancellation stay available. There are no wordlist uploads. Custom local imports use the helper with API/workers stopped.
+
+Applicable recovery options on both `preview` and `submit`: ordered repeatable `--wordlist-id`, `--mask`, `--mask-file`; `--wordlist-format`; `--charset1` through `--charset4`; increment bounds; `--candidate-offset`, `--candidate-limit`, `--time-limit`; `--nonce-error-corrections`; `--backend`, `--device-index`, `--cpu-threads`, `--batch-size`, `--workgroup-size`, `--pbkdf2-chunk-size`, `--kernel-file`, `--allow-software-vulkan[=true|false]`, and `--progress-interval`. `preview --hashes FILE` also validates input. Mask/kernel uploads are limited to 1 MiB each, subject to lower server limits.
+
+Use `resume JOB_ID` with optional execution/budget overrides. Inputs, source order, masks, character sets, nonce policy and kernel content remain immutable. Each attempt saves its actual settings. Backend changes clear inapplicable prior tuning. `--details` includes accepted settings and attempt settings. Standalone engine diagnostics/benchmarks are not remote commands. See the [API option mapping](https://github.com/securecodelabs/wifi-recovery-api-public/blob/main/docs/contract.md).
+
+Hybrid increment bounds describe mask bytes; minimum 0 includes the original word, minimum 1 is the default. Maximum defaults to each supplied mask length. `?d?d?d?d` with 0–4 produces 11,111 raw positions per word, including leading zeros. Word length is filtered only after combination (8–63 password bytes). Raw positions and actual tested candidates are separate; offsets never inflate completed work.
 
 ## Build and test
 
