@@ -1,9 +1,6 @@
-use crate::{
-    args::Submission,
-    contract::{self, Search},
-};
+use crate::{args::Submission, contract};
 use anyhow::{Context, Result, ensure};
-use reqwest::{Client, Method, Response, Url, multipart};
+use reqwest::{Client, Method, Response, Url};
 use serde_json::Value;
 use std::time::Duration;
 use uuid::Uuid;
@@ -14,6 +11,9 @@ pub struct Api {
 }
 
 impl Api {
+    pub fn server(&self) -> &str {
+        self.root.as_str()
+    }
     pub fn new(server: &str) -> Result<Self> {
         let root = Url::parse(server)?;
         ensure!(
@@ -40,6 +40,10 @@ impl Api {
 
     pub async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
         let mut request = self.client.request(method, self.root.join(path)?);
+        // Resume revalidates immutable sources and may scan a large wordlist.
+        if path.ends_with("/resume") {
+            request = request.timeout(Duration::from_secs(7200));
+        }
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -51,53 +55,58 @@ impl Api {
     }
 
     pub async fn job(&self, id: Uuid) -> Result<Value> {
-        let value = self.get(&format!("v1/jobs/{id}")).await?;
+        let value = self.get(&format!("v2/jobs/{id}")).await?;
         contract::job_for(&value, id)?;
         Ok(value)
     }
 
     pub async fn system(&self) -> Result<Value> {
-        let value = self.get("v1/system").await?;
+        let value = self.get("v2/system").await?;
         contract::system(&value)?;
         Ok(value)
     }
 
+    pub async fn capabilities(&self) -> Result<Value> {
+        let value = self.get("v2/system/capabilities").await?;
+        ensure!(value["contract"] == 2, "This client requires API v2");
+        Ok(value)
+    }
+
+    pub async fn preview(&self, preview: &crate::args::Preview) -> Result<Value> {
+        crate::submission::check_inputs(&preview.request, preview.hashes.as_deref()).await?;
+        let capabilities = self.capabilities().await?;
+        let form = crate::submission::form(
+            &preview.request,
+            preview.hashes.as_deref(),
+            &capabilities["upload_limits"],
+        )
+        .await?;
+        let value = decode(
+            self.client
+                .post(self.root.join("v2/previews")?)
+                .timeout(Duration::from_secs(7200))
+                .multipart(form)
+                .send()
+                .await?,
+        )
+        .await?;
+        ensure!(value["schema"] == 2, "Unsupported preview schema");
+        Ok(value)
+    }
+
     pub async fn submit(&self, submission: &Submission) -> Result<Value> {
-        submission.increment.validate()?;
-        let file = tokio::fs::File::open(&submission.file).await?;
-        let metadata = file.metadata().await?;
-        let length = metadata.len();
-        ensure!(
-            metadata.is_file() && length > 0 && length <= 8 * 1024 * 1024,
-            "Input must be a regular file containing 1 byte to 8 MiB (server may impose a lower limit)"
-        );
-        let filename = submission
-            .file
-            .file_name()
-            .context("Missing filename")?
-            .to_string_lossy()
-            .into_owned();
-        let stream = tokio_util::io::ReaderStream::new(file);
-        let part = multipart::Part::stream_with_length(reqwest::Body::wrap_stream(stream), length)
-            .file_name(filename)
-            .mime_str("application/octet-stream")?;
-        let form = multipart::Form::new()
-            .text(
-                "metadata",
-                serde_json::to_string(&Search {
-                    pattern: submission.pattern.clone(),
-                    runtime_seconds: submission.runtime,
-                    candidate_limit: submission.limit,
-                    increment: submission.increment.increment,
-                    increment_min: submission.increment.increment_min,
-                    increment_max: submission.increment.increment_max,
-                })?,
-            )
-            .part("file", part);
+        crate::submission::check_inputs(&submission.request, Some(&submission.file)).await?;
+        let capabilities = self.capabilities().await?;
+        let form = crate::submission::form(
+            &submission.request,
+            Some(&submission.file),
+            &capabilities["upload_limits"],
+        )
+        .await?;
         let mut request = self
             .client
-            .post(self.root.join("v1/jobs")?)
-            .timeout(Duration::from_secs(90))
+            .post(self.root.join("v2/jobs")?)
+            .timeout(Duration::from_secs(7200))
             .multipart(form);
         if let Some(key) = submission.request_id {
             request = request.header("Idempotency-Key", key.to_string());
@@ -111,10 +120,10 @@ impl Api {
         let mut jobs = Vec::new();
         loop {
             let page = self
-                .get(&format!("v1/jobs?limit=100&offset={}", jobs.len()))
+                .get(&format!("v2/jobs?limit=100&offset={}", jobs.len()))
                 .await?;
             let batch = page["jobs"].as_array().context("Invalid job list")?;
-            let total = page["total"].as_u64().context("Missing job count")?;
+            let total = contract::count(&page["total"]).context("Missing job count")?;
             ensure!(total <= 10000, "Server list exceeds supported capacity");
             jobs.extend_from_slice(batch);
             if jobs.len() as u64 >= total || batch.is_empty() {

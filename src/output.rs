@@ -5,8 +5,82 @@ use std::{io::Write, path::Path};
 use uuid::Uuid;
 
 mod human;
+mod library;
 mod recovery_result;
 mod status;
+
+pub fn print_for(value: &Value, json: bool, details: bool, server: &str) -> Result<()> {
+    if json {
+        return print(value, true, details);
+    }
+    let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+    let prefix = format!(
+        "{} --server {}",
+        shell_executable(&exe),
+        shell_quote(server)
+    );
+    let mut display = value.clone();
+    if display.get("job").is_some() {
+        display["job"]["_command_prefix"] = prefix.into();
+    } else if display.get("search").is_some() {
+        display["_command_prefix"] = prefix.into();
+    }
+    print(&display, false, details)
+}
+
+fn shell_quote(text: &str) -> String {
+    #[cfg(windows)]
+    let text = text
+        .chars()
+        .flat_map(|c| {
+            if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+                vec![c, c]
+            } else {
+                vec![c]
+            }
+        })
+        .collect::<String>();
+    #[cfg(not(windows))]
+    let text = text.replace('\'', "'\"'\"'");
+    format!("'{text}'")
+}
+
+fn shell_executable(text: &str) -> String {
+    if cfg!(windows) {
+        format!("& {}", shell_quote(text))
+    } else {
+        shell_quote(text)
+    }
+}
+
+fn search_text(search: &Value) -> String {
+    let masks = search["masks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|source| {
+            source["value"]
+                .as_str()
+                .map(escaped)
+                .unwrap_or_else(|| format!("file {}", field(source, "name")))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let lists = search["wordlist_ids"].as_array().map_or(0, Vec::len);
+    let mode = field(search, "mode");
+    if lists > 0 {
+        format!(
+            "{mode}: {lists} wordlist(s){}",
+            if masks.is_empty() {
+                String::new()
+            } else {
+                format!("; {masks}")
+            }
+        )
+    } else {
+        masks
+    }
+}
 
 pub fn escaped(text: &str) -> String {
     text.chars()
@@ -29,8 +103,7 @@ fn field(value: &Value, name: &str) -> String {
 }
 
 fn timestamp(value: &Value, name: &str) -> String {
-    value[name]
-        .as_u64()
+    crate::contract::count(&value[name])
         .and_then(|ms| {
             time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok()
         })
@@ -55,20 +128,51 @@ pub fn print(value: &Value, json: bool, details: bool) -> Result<()> {
     } else if value.get("search").is_some() {
         job(value, details, &mut output)?;
     } else if value.get("resources").is_some() {
+        if let Some(ready) = value.get("ready") {
+            writeln!(
+                output,
+                "Ready: {}  API: {}  Engine: {}  Backend: {}",
+                field(ready, "ready"),
+                field(ready, "version"),
+                field(ready, "engine_version"),
+                field(ready, "backend")
+            )?;
+            writeln!(
+                output,
+                "Available backends: {}",
+                value["capabilities"]["engine"]["backends"]
+                    .as_array()
+                    .map(|a| a
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "))
+                    .unwrap_or_else(|| "unknown".into())
+            )?;
+        }
         resources(value, &mut output)?;
+    } else if library::render(value, details, &mut output)? {
     } else {
         writeln!(output, "{}", serde_json::to_string_pretty(value)?)?;
     }
     Ok(())
 }
 
-fn incremental_lengths(search: &Value, output: &mut impl Write) -> Result<()> {
-    if search["increment"].as_bool().unwrap_or(false) {
+fn variable_mask_lengths(value: &Value) -> bool {
+    value["search"]["increment"] == true
+        || value["mask_ranges"].as_array().is_some_and(|ranges| {
+            ranges
+                .iter()
+                .any(|range| range["minimum"] != range["maximum"])
+        })
+}
+
+fn mask_lengths(value: &Value, output: &mut impl Write) -> Result<()> {
+    if variable_mask_lengths(value) {
         writeln!(
             output,
-            "Incremental password lengths (bytes): {}..{}",
-            field(search, "increment_min"),
-            field(search, "increment_max")
+            "Resolved mask ranges (bytes): {}",
+            field(value, "mask_ranges")
         )?;
     }
     Ok(())
@@ -87,10 +191,11 @@ fn job_details(value: &Value, output: &mut impl Write) -> Result<()> {
     writeln!(
         output,
         "Pattern: {}  File: {}",
-        field(&value["search"], "pattern"),
+        search_text(&value["search"]),
         field(value, "filename")
     )?;
-    incremental_lengths(&value["search"], output)?;
+    mask_lengths(value, output)?;
+    writeln!(output, "Accepted execution: {}", field(value, "execution"))?;
     writeln!(
         output,
         "Created / first started (UTC): {} / {}",
@@ -156,6 +261,7 @@ fn job_details(value: &Value, output: &mut impl Write) -> Result<()> {
             field(attempt, "timing_complete")
         )?;
     }
+    attempt_settings(value, output)?;
     writeln!(
         output,
         "Resume available: {}  {}",
@@ -164,6 +270,27 @@ fn job_details(value: &Value, output: &mut impl Write) -> Result<()> {
     )?;
     if let Some(error) = value["error"].as_str() {
         writeln!(output, "Error: {}", escaped(error))?;
+    }
+    Ok(())
+}
+
+fn attempt_settings(value: &Value, output: &mut impl Write) -> Result<()> {
+    if let Some(attempts) = value["attempts"].as_array() {
+        for attempt in attempts {
+            writeln!(
+                output,
+                "Attempt {} settings: {}",
+                field(attempt, "number"),
+                field(attempt, "settings")
+            )?;
+        }
+    }
+    if !value["pending_settings"].is_null() {
+        writeln!(
+            output,
+            "Next attempt settings: {}",
+            field(value, "pending_settings")
+        )?;
     }
     Ok(())
 }
@@ -222,12 +349,12 @@ struct VerifiedMatch {
 pub fn validate_result(value: &Value, id: Uuid) -> Result<()> {
     let result: ResultEnvelope = serde_json::from_value(value.clone())?;
     ensure!(
-        result.contract == 1 && result.job_id == id,
+        result.contract == 2 && result.job_id == id,
         "Result belongs to a different job or contract"
     );
     let engine = result.engine_result;
     ensure!(
-        engine.schema == 1
+        engine.schema == 2
             && (1..=10000).contains(&engine.total_records)
             && engine.recovered == engine.matches.len()
             && engine.recovered <= engine.total_records,

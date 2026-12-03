@@ -99,8 +99,8 @@ fn summary(engine: &Value, output: &mut impl Write) -> Result<()> {
         row(output, "Run time", human::duration(seconds))?;
     }
     if let (Some(tested), Some(total)) = (
-        engine["tested_candidates"].as_u64(),
-        engine["total_candidates"].as_u64(),
+        crate::contract::count(&engine["tested_candidates"]),
+        crate::contract::count(&engine["total_candidates"]),
     ) && total > 0
         && tested <= total
     {

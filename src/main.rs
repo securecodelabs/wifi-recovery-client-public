@@ -1,4 +1,3 @@
-use clap::Parser;
 use std::{io::Write, process::ExitCode};
 use wifi_recovery_client::{args::Options, commands, output};
 
@@ -21,7 +20,7 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    match commands::run(Options::parse()).await {
+    match commands::run(Options::parse_ordered()).await {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             let _ = writeln!(
