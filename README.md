@@ -1,8 +1,8 @@
 # WiFi recovery CLI
 
-Version **0.3.1**. See the [matched v2 releases, examples and upgrade procedure](docs/v2-release.md).
+Version **0.4.0**. See the [matched v2 releases, examples and upgrade procedure](docs/v2-release.md).
 
-A Rust command-line client for HTTP contract v2 of `wifi-recovery-api`. It submits explicit HC22000 wordlist, mask, append and prepend searches, monitors jobs and Linux/AMD resources, stops and resumes work, and exports verified results. There are no login or token commands and no full-screen TUI.
+A Rust command-line client for HTTP contract v2 of `wifi-recovery-api`. It submits explicit PCAPNG/PCAP/HC22000 wordlist, mask, append and prepend searches, monitors jobs and Linux/AMD resources, stops and resumes work, and exports verified results. There are no login or token commands and no full-screen TUI.
 
 The product is one executable, `wifi-recovery-client` (Windows: `.exe`). There are no Docker files, images, installers or service definitions. Download the Windows or Linux amd64 executable and checksum from [GitHub Releases](https://github.com/securecodelabs/wifi-recovery-client-public/releases), or build the same source with Cargo.
 
@@ -13,7 +13,7 @@ Set `WIFI_RECOVERY_URL=http://server:8080`, or pass `--server` to any command.
 ```sh
 wifi-recovery-client info
 wifi-recovery-client info --watch
-wifi-recovery-client preview --mode mask --mask 'Home?d?d?d?d'
+wifi-recovery-client preview --input capture.pcapng --mode mask --mask 'Home?d?d?d?d'
 wifi-recovery-client submit input.hc22000 --mode mask --mask 'Home?d?d?d?d' --time-limit 2h --candidate-limit 0
 wifi-recovery-client jobs
 wifi-recovery-client status JOB_ID
@@ -30,7 +30,7 @@ the first eight ID characters; `--details` and `--json` retain full UUIDs. An
 unambiguous prefix of at least four characters can be used for job commands.
 Lists fetch every page. `--details` and `--json` are separate, mutually exclusive modes.
 
-Time limits accept nonnegative whole seconds or `s`, `m`, `h` suffixes through 100 years. Zero runtime/limit means unlimited. Input must be a regular file of 1 byte to 8 MiB; the server may configure a lower limit. `submit --request-id UUID` binds retries to the input and normalized settings; the server rejects different content or reuse after deletion. Submissions are not automatically retried. Stopping is explicit: Ctrl+C exits the local watch without stopping the server job. Failed polling also leaves server work unchanged.
+Time limits accept nonnegative whole seconds or `s`, `m`, `h` suffixes through 100 years. Zero runtime/limit means unlimited. Input must be a nonempty regular file. Capture uploads default to 64 MiB (maximum 256 MiB); direct/generated HC22000 stays bounded at 8 MiB. The server may configure lower limits. `submit --request-id UUID` binds retries to the input and normalized settings; the server rejects different content or reuse after deletion. Submissions are not automatically retried. Stopping is explicit: Ctrl+C exits the local watch without stopping the server job. Failed polling also leaves server work unchanged.
 
 Job status and watch output default to a compact report with the input, pattern,
 percentage complete, recovered count, average candidates/s, active elapsed time,
@@ -92,6 +92,41 @@ Results are checked for the requested job identity and verified password structu
 | 14 | Watched job was interrupted |
 | 130 | Local watch interrupted with Ctrl+C |
 
+## Direct capture upload
+
+API 0.3.0 and client 0.4.0 accept PCAPNG, PCAP and HC22000 through the same
+submit/preview commands. Deployment 0.2.0 installs the checksum-pinned converter
+0.4.0 and validates a synthetic capture before activation. Existing v2 job data
+remains usable; no storage migration is needed. The client preview flag is now
+`--input FILE`; the former `--hashes` flag has no alias. The standalone engine
+continues using `--hashes`.
+
+```powershell
+& $client preview --input '.\capture.pcapng' --mode append --wordlist-id $wordlistId --mask '?d{0,4}'
+$requestId = [guid]::NewGuid().ToString()
+$job = & $client --json submit '.\capture.pcapng' --request-id $requestId --mode append --wordlist-id $wordlistId --mask '?d{0,4}' | ConvertFrom-Json
+& $client watch $job.id
+& $client result $job.id
+```
+
+Optional `--bssid MAC` selects an AP. `--ssid TEXT` or `--ssid-hex HEX` overrides
+that AP's SSID; either requires BSSID and 1–32 bytes. Text is UTF-8. These options
+require capture input. No filter converts all eligible records. Conversion
+supports the converter's RSN-PSK EAPOL subset; direct HC22000 retains the engine's
+broader PMKID/EAPOL/FT support.
+
+Captures default to 64 MiB (operator ceiling 256 MiB); direct/generated HC22000
+remains capped at 8 MiB and 100,000 unique records. Lower operator limits apply.
+Upload and conversion each have a separate 60-second deadline. Recovery budgets
+start later and do not limit conversion. Preview shows candidates and a compact
+conversion summary; `--details`/`--json` preserve complete normalized metadata.
+
+Only generated HC22000 is retained for recovery/resume. Original upload checksum,
+size and display filename remain job metadata; raw captures/reports are temporary.
+Keep the local capture. Repeat an uncertain submission with the same request ID,
+bytes and options; submissions are not automatically retried. Captures that yield
+the same hashes still have distinct upload identity.
+
 ## Variable-length patterns
 
 Compact masks work on both `preview` and `submit`, and inside mask files:
@@ -104,8 +139,8 @@ wifi-recovery-client preview --mode mask --mask '?H{10}'
 
 `{n}` repeats the preceding charset exactly; `{min,max}` uses every length in the
 inclusive range, including zero and leading zeros. `?d{0,4}` gives 11,111 raw
-positions per word; use `--mode prepend` for prefixes. Bounds must be 0–63, and
-the final password must be 8–63 bytes. Built-in and custom charset tokens support
+positions per word; use `--mode prepend` for prefixes. Bounds must be 0â€“63, and
+the final password must be 8â€“63 bytes. Built-in and custom charset tokens support
 repetition; literals do not. `?{` and `?}` escape literal braces. Each source
 expands by total length, then left-to-right counts for ties, then rightmost
 position fastest. Limits: 10,000 expanded masks and a 64-bit total keyspace.
@@ -124,7 +159,7 @@ This tries `Home` plus four, five and six digits in ascending length order:
 Preview reports raw/valid counts and resolved ranges; status/watch display those ranges.
 Resume continues across length boundaries using the original stored settings.
 
-Bounds require `--increment` and must be ordered within 8–63 bytes (0–63 for hybrids). The minimum
+Bounds require `--increment` and must be ordered within 8â€“63 bytes (0â€“63 for hybrids). The minimum
 defaults to 8 and the maximum to the pattern's length; a larger maximum is
 capped there. Each shorter search uses a prefix of the supplied pattern,
 including literal bytes. UTF-8 literals can be split at byte boundaries. The
@@ -151,11 +186,11 @@ Preparation returns a registered version; use its ID directly. For other catalog
 
 One library operation is allowed only with recovery idle. It rejects new admissions/resumes, previews and library-dependent reads as busy. Status/results and task cancellation stay available. There are no wordlist uploads. Custom local imports use the helper with API/workers stopped.
 
-Applicable recovery options on both `preview` and `submit`: ordered repeatable `--wordlist-id`, `--mask`, `--mask-file`; `--wordlist-format`; `--charset1` through `--charset4`; increment bounds; `--candidate-offset`, `--candidate-limit`, `--time-limit`; `--nonce-error-corrections`; `--backend`, `--device-index`, `--cpu-threads`, `--batch-size`, `--workgroup-size`, `--pbkdf2-chunk-size`, `--kernel-file`, `--allow-software-vulkan[=true|false]`, and `--progress-interval`. `preview --hashes FILE` also validates input. Mask/kernel uploads are limited to 1 MiB each, subject to lower server limits.
+Applicable recovery options on both `preview` and `submit`: ordered repeatable `--wordlist-id`, `--mask`, `--mask-file`; `--wordlist-format`; `--charset1` through `--charset4`; increment bounds; `--candidate-offset`, `--candidate-limit`, `--time-limit`; `--nonce-error-corrections`; `--backend`, `--device-index`, `--cpu-threads`, `--batch-size`, `--workgroup-size`, `--pbkdf2-chunk-size`, `--kernel-file`, `--allow-software-vulkan[=true|false]`, and `--progress-interval`. `preview --input FILE` also validates input. Mask/kernel uploads are limited to 1 MiB each, subject to lower server limits.
 
 Use `resume JOB_ID` with optional execution/budget overrides. Inputs, source order, masks, character sets, nonce policy and kernel content remain immutable. Each attempt saves its actual settings. Backend changes clear inapplicable prior tuning. `--details` includes accepted settings and attempt settings. Standalone engine diagnostics/benchmarks are not remote commands. See the [API option mapping](https://github.com/securecodelabs/wifi-recovery-api-public/blob/main/docs/contract.md).
 
-Hybrid increment bounds describe mask bytes; minimum 0 includes the original word, minimum 1 is the default. Maximum defaults to each supplied mask length. `?d?d?d?d` with 0–4 produces 11,111 raw positions per word, including leading zeros. Word length is filtered only after combination (8–63 password bytes). Raw positions and actual tested candidates are separate; offsets never inflate completed work.
+Hybrid increment bounds describe mask bytes; minimum 0 includes the original word, minimum 1 is the default. Maximum defaults to each supplied mask length. `?d?d?d?d` with 0â€“4 produces 11,111 raw positions per word, including leading zeros. Word length is filtered only after combination (8â€“63 password bytes). Raw positions and actual tested candidates are separate; offsets never inflate completed work.
 
 ## Build and test
 

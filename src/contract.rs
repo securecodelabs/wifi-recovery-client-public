@@ -79,7 +79,7 @@ pub fn count(value: &serde_json::Value) -> Option<u64> {
     text.parse().ok()
 }
 
-fn decimal<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u64, D::Error> {
+pub(crate) fn decimal<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u64, D::Error> {
     let value = String::deserialize(input)?;
     count(&value.into())
         .ok_or_else(|| serde::de::Error::custom("Expected a canonical u64 decimal string"))
@@ -130,6 +130,8 @@ pub struct MaskRange {
 
 #[derive(Debug, Deserialize)]
 pub struct JobReply {
+    #[serde(default)]
+    pub conversion: Option<crate::conversion::Summary>,
     pub id: Uuid,
     pub state: JobState,
     pub search: Search,
@@ -209,6 +211,7 @@ pub struct Progress {
 
 pub fn job(value: &serde_json::Value) -> anyhow::Result<JobReply> {
     let reply: JobReply = serde_json::from_value(value.clone())?;
+    crate::conversion::validate(value)?;
     for number in [
         &reply.search.candidate_offset,
         &reply.search.candidate_limit,

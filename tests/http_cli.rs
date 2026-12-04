@@ -9,6 +9,65 @@ use std::{
 
 const ID: &str = "12345678-1234-4234-8234-123456789abc";
 
+#[test]
+fn capture_preview_streams_filters_and_renders_human_or_complete_json() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("capture.pcapng");
+    std::fs::write(&path, [10, 13, 13, 10, 1]).unwrap();
+    let value = json!({"schema":2,"search_candidates":"1","valid_candidates":"1","raw_candidates":"1","request":{"search":{"mode":"mask","masks":[{"kind":"mask","value":"ABCDEF12"}]}},"input":{"record_count":1,"duplicates":0},"samples":[{"text":"ABCDEF12"}],"conversion":{"format":"pcapng","converter_version":"0.4.0","pairing_window_ms":"5000","exported_records":"1","options":{"bssid":"02aabbccddee","ssid_hex":"41"},"warnings":{"skipped_packets":"0","skipped_m2":"0","duplicate_exports":"0"}}});
+    let mut response = exchange("POST", "/v2/previews", value.clone());
+    response.body_contains = vec![
+        "\"conversion\":{",
+        "\"bssid\":\"02aabbccddee\"",
+        "\"ssid_hex\":\"41\"",
+        "filename=\"capture.pcapng\"",
+    ];
+    let (url, worker) = server(vec![
+        response,
+        exchange("POST", "/v2/previews", value.clone()),
+        exchange("POST", "/v2/previews", value.clone()),
+    ]);
+    for flag in [None, Some("--json"), Some("--details")] {
+        let mut cli = Command::new(client_executable());
+        cli.args([
+            "--server",
+            &url,
+            "preview",
+            "--input",
+            path.to_str().unwrap(),
+            "--mode",
+            "mask",
+            "--mask",
+            "ABCDEF12",
+            "--bssid",
+            "02:AA:BB:CC:DD:EE",
+            "--ssid",
+            "A",
+        ]);
+        if let Some(flag) = flag {
+            cli.arg(flag);
+        }
+        let output = cli.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if flag.is_some() {
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                value
+            );
+        } else {
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(text.contains("Preview: ABCDEF12"));
+            assert!(text.contains("Converted PCAPNG: 1 record(s)"));
+            assert!(text.contains("Samples: ABCDEF12"));
+        }
+    }
+    worker.join().unwrap();
+}
+
 fn client_executable() -> std::ffi::OsString {
     std::env::var_os("WIFI_TEST_CLIENT")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_wifi-recovery-client").into())
@@ -42,7 +101,7 @@ fn capabilities() -> Exchange {
         "GET",
         "/v2/system/capabilities",
         json!({"contract":2,"engine":{"backends":["cpu"]},
-        "upload_limits":{"hash_bytes":"8388608","mask_bytes":"1048576","kernel_bytes":"1048576"}}),
+        "upload_limits":{"hash_bytes":"8388608","capture_bytes":"67108864","mask_bytes":"1048576","kernel_bytes":"1048576"}}),
     )
 }
 
@@ -537,7 +596,7 @@ fn oversized_submission_is_rejected_before_network_io() {
     let input = directory.path().join("oversized.hc22000");
     std::fs::File::create(&input)
         .unwrap()
-        .set_len(8 * 1024 * 1024 + 1)
+        .set_len(256 * 1024 * 1024 + 1)
         .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -554,7 +613,7 @@ fn oversized_submission_is_rejected_before_network_io() {
         ],
     );
     assert_eq!(reply.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&reply.stderr).contains("8 MiB"));
+    assert!(String::from_utf8_lossy(&reply.stderr).contains("256 MiB"));
     assert_eq!(
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 — 2026-12-04
+
+- Accept raw PCAPNG/PCAP captures with explicit BSSID/SSID conversion options and compact conversion summaries.
+- Keep source identity separate from retained HC22000, preserve explicit retries and existing v2 jobs.
+- Add capture recovery, malformed-input, lifecycle and presentation regression coverage.
+
 ## 0.3.1 â€” 2026-12-03
 
 - Validate and display results for up to 100,000 records, matching the engine/API.

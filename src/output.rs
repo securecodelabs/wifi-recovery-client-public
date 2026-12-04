@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 mod human;
 mod library;
+mod preview;
 mod recovery_result;
 mod status;
 
@@ -127,6 +128,8 @@ pub fn print(value: &Value, json: bool, details: bool) -> Result<()> {
         }
     } else if value.get("search").is_some() {
         job(value, details, &mut output)?;
+    } else if value.get("request").is_some() && value.get("search_candidates").is_some() {
+        preview::render(value, details, &mut output)?;
     } else if value.get("resources").is_some() {
         if let Some(ready) = value.get("ready") {
             writeln!(
@@ -179,6 +182,7 @@ fn mask_lengths(value: &Value, output: &mut impl Write) -> Result<()> {
 }
 
 fn job(value: &Value, details: bool, output: &mut impl Write) -> Result<()> {
+    preview::conversion(value, details, output)?;
     if details {
         job_details(value, output)
     } else {
