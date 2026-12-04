@@ -80,8 +80,10 @@ fn operation_body(operation: Wordlists) -> Result<Value> {
             case,
             transliteration,
             max_word_bytes,
+            leet,
+            substitute,
         } => {
-            json!({"action":"prepare","catalog_id":catalog_id,"case":case,"transliteration":transliteration,"max_word_bytes":max_word_bytes})
+            json!({"action":"prepare","catalog_id":catalog_id,"case":case,"transliteration":transliteration,"max_word_bytes":max_word_bytes,"leet":leet,"substitutions":substitute})
         }
         Wordlists::Delete { id, yes } => {
             ensure!(yes, "Deletion requires --yes");

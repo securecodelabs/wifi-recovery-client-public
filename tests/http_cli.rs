@@ -10,6 +10,61 @@ use std::{
 const ID: &str = "12345678-1234-4234-8234-123456789abc";
 
 #[test]
+fn prepare_transports_explicit_substitutions_and_renders_the_preset() {
+    let operation = json!({"action":"prepare","catalog_id":"libreoffice-lt","case":["original"],"transliteration":"both","leet":true,"substitutions":[]});
+    let task = json!({"id":ID,"state":"running","operation":operation});
+    let mut leet = exchange("POST", "/v2/library/tasks", task.clone());
+    leet.body_contains = vec!["\"leet\":true", "\"substitutions\":[]"];
+    let mut custom = exchange("POST", "/v2/library/tasks", task.clone());
+    custom.body_contains = vec![
+        "\"leet\":false",
+        "\"substitutions\":[\"o=0\",\"a= \",\"s=$\"]",
+    ];
+    let (url, worker) = server(vec![
+        leet,
+        custom,
+        exchange("GET", "/v2/library/task", task.clone()),
+        exchange("GET", "/v2/library/task", task.clone()),
+    ]);
+    let base = [
+        "wordlists",
+        "prepare",
+        "--catalog-id",
+        "libreoffice-lt",
+        "--case",
+        "original",
+        "--transliteration",
+        "both",
+    ];
+    let mut args = base.to_vec();
+    args.push("--leet");
+    assert_eq!(successful(call(&url, &args)), task);
+    let mut args = base.to_vec();
+    args.extend([
+        "--substitute",
+        "o=0",
+        "--substitute",
+        "a= ",
+        "--substitute",
+        "s=$",
+    ]);
+    successful(call(&url, &args));
+    let output = Command::new(client_executable())
+        .args(["--server", &url, "wordlists", "task"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("a/A=4, e/E=3, i/I=1, o/O=0, s/S=5, t/T=7"));
+    assert!(text.contains("originals + combined variant"));
+    assert_eq!(successful(call(&url, &["wordlists", "task"])), task);
+    worker.join().unwrap();
+    let mut args = base.to_vec();
+    args.extend(["--leet", "--substitute", "o=0"]);
+    assert_eq!(call("http://127.0.0.1:1", &args).status.code(), Some(2));
+}
+
+#[test]
 fn capture_preview_streams_filters_and_renders_human_or_complete_json() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("capture.pcapng");

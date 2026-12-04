@@ -1,6 +1,6 @@
 # WiFi recovery CLI
 
-Version **0.4.0**. See the [matched v2 releases, examples and upgrade procedure](docs/v2-release.md).
+Version **0.5.0**. See the [matched v2 releases, examples and upgrade procedure](docs/v2-release.md).
 
 A Rust command-line client for HTTP contract v2 of `wifi-recovery-api`. It submits explicit PCAPNG/PCAP/HC22000 wordlist, mask, append and prepend searches, monitors jobs and Linux/AMD resources, stops and resumes work, and exports verified results. There are no login or token commands and no full-screen TUI.
 
@@ -168,7 +168,7 @@ positions. Fixed-length commands retain their existing behavior.
 
 ## Wordlists and complete recovery options
 
-Use matched v2 API/engine binaries and fresh server storage; old aliases and v1 interfaces are rejected. Standalone helper formats remain independently versioned.
+Use matched v2 API/engine binaries. Existing v2 storage is retained; only a first v1-to-v2 transition requires fresh storage. Old aliases and v1 interfaces are rejected. Standalone helper formats remain independently versioned.
 
 ```sh
 wifi-recovery-client wordlists catalog
@@ -183,6 +183,21 @@ wifi-recovery-client submit input.hc22000 --mode append --wordlist-id WORDLIST_I
 ```
 
 Preparation returns a registered version; use its ID directly. For other catalog sources use `wordlists unpack --catalog-id ID`, `wordlists files --catalog-id ID`, then `wordlists register --catalog-id ID --file RELATIVE_NAME --wordlist-format text`. Hex-encoded lists use `hex`. `wordlists delete ID --yes` rejects retained versions. Stop/restart does not release job references; explicit job deletion does. `wordlists cancel TASK_ID` cancels the current operation. Ctrl+C only detaches task watching.
+
+Preparation options: use `--leet` for the fixed mappings
+`a/A=4`, `e/E=3`, `i/I=1`, `o/O=0`, `s/S=5`, `t/T=7`, or repeat
+`--substitute 'o=0' --substitute 'a=4'` for custom case-sensitive mappings.
+These options are mutually exclusive. Originals are retained alongside one
+combined variant; there is no expansion of all partial combinations.
+Casing/transliteration happen first. Task/info display the mappings and JSON
+retains the manifest's canonical mapping list. The resulting ID works with the
+existing `--mode wordlist`, `append` and `prepend` commands, including `?d{0,4}`.
+Use helper 0.9.0 and API 0.4.0 or newer for these options.
+
+```powershell
+& $client wordlists prepare --catalog-id libreoffice-lt --case original,capitalize --transliteration both --leet
+& $client wordlists task --watch
+```
 
 One library operation is allowed only with recovery idle. It rejects new admissions/resumes, previews and library-dependent reads as busy. Status/results and task cancellation stay available. There are no wordlist uploads. Custom local imports use the helper with API/workers stopped.
 

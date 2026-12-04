@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.4.0 � 2026-12-04
+## 0.5.0 — 2026-12-04
+
+- Add mutually exclusive `wordlists prepare --leet` and repeatable `--substitute FROM=TO` options.
+- Show resolved mappings in preparation task and wordlist info output; retain complete metadata in JSON.
+
+## 0.4.0 — 2026-12-04
 
 - Accept raw PCAPNG/PCAP captures with explicit BSSID/SSID conversion options and compact conversion summaries.
 - Keep source identity separate from retained HC22000, preserve explicit retries and existing v2 jobs.

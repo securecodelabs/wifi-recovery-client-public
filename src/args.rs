@@ -239,6 +239,12 @@ pub enum Wordlists {
         case: Vec<String>,
         #[arg(long, value_parser=["original","ascii","both"])]
         transliteration: String,
+        /// Keep originals and add one leet variant: a/A=4, e/E=3, i/I=1, o/O=0, s/S=5, t/T=7.
+        #[arg(long, conflicts_with = "substitute")]
+        leet: bool,
+        /// Repeatable, case-sensitive ASCII letter=character; all replacements apply together.
+        #[arg(long, action = clap::ArgAction::Append)]
+        substitute: Vec<String>,
         #[arg(long)]
         max_word_bytes: Option<u32>,
     },
