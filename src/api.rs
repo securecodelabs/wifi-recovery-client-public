@@ -80,11 +80,11 @@ impl Api {
     }
 
     pub async fn preview(&self, preview: &crate::args::Preview) -> Result<Value> {
-        crate::submission::check_inputs(&preview.request, preview.hashes.as_deref()).await?;
+        crate::submission::check_inputs(&preview.request, preview.input.as_deref()).await?;
         let capabilities = self.capabilities().await?;
         let form = crate::submission::form(
             &preview.request,
-            preview.hashes.as_deref(),
+            preview.input.as_deref(),
             &capabilities["upload_limits"],
         )
         .await?;
@@ -99,6 +99,7 @@ impl Api {
         )
         .await?;
         ensure!(value["schema"] == 2, "Unsupported preview schema");
+        crate::conversion::validate(&value)?;
         Ok(value)
     }
 

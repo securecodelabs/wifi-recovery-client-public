@@ -5,11 +5,16 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub async fn check_inputs(request: &Request, hashes: Option<&Path>) -> Result<()> {
+    let conversion = request.conversion.normalized()?;
+    ensure!(
+        hashes.is_some() || conversion.is_none(),
+        "Conversion options require an input file"
+    );
     if let Some(path) = hashes {
         let metadata = tokio::fs::metadata(path).await?;
         ensure!(
-            metadata.is_file() && metadata.len() > 0 && metadata.len() <= 8 * 1024 * 1024,
-            "HC22000 input must be a regular file containing 1 byte to 8 MiB"
+            metadata.is_file() && metadata.len() > 0 && metadata.len() <= 256 * 1024 * 1024,
+            "Input must be a regular file containing 1 byte to 256 MiB"
         );
     }
     for path in request
@@ -57,15 +62,25 @@ pub async fn form(request: &Request, hashes: Option<&Path>, limits: &Value) -> R
         );
     }
     if let Some(path) = hashes {
-        form = form.part("file", file(path, limit(limits, "hash_bytes")?).await?);
+        form = form.part(
+            "file",
+            file(
+                path,
+                limit(limits, "hash_bytes")?.max(limit(limits, "capture_bytes")?),
+            )
+            .await?,
+        );
     }
-    let metadata = json!({"execution":execution,"search":{
+    let mut metadata = json!({"execution":execution,"search":{
         "mode":search.mode,"wordlist_ids":search.wordlist_id,"wordlist_format":search.wordlist_format,
         "masks":masks,"charsets":[search.charset1,search.charset2,search.charset3,search.charset4],
         "increment":search.increment,"increment_min":search.increment_min,"increment_max":search.increment_max,
         "candidate_offset":search.candidate_offset.to_string(),"candidate_limit":search.candidate_limit.to_string(),
         "time_limit_seconds":search.time_limit.to_string(),"nonce_error_corrections":search.nonce_error_corrections,
     }});
+    if let Some(conversion) = request.conversion.normalized()? {
+        metadata["conversion"] = serde_json::to_value(conversion)?;
+    }
     Ok(form.text("metadata", serde_json::to_string(&metadata)?))
 }
 

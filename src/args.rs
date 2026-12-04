@@ -165,6 +165,8 @@ pub struct Execution {
 #[derive(Args)]
 pub struct Request {
     #[command(flatten)]
+    pub conversion: crate::conversion::Arguments,
+    #[command(flatten)]
     pub search: Search,
     #[command(flatten)]
     pub execution: Execution,
@@ -184,7 +186,7 @@ pub struct Submission {
 #[derive(Args)]
 pub struct Preview {
     #[arg(long)]
-    pub hashes: Option<PathBuf>,
+    pub input: Option<PathBuf>,
     #[command(flatten)]
     pub request: Request,
 }
