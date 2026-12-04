@@ -27,6 +27,7 @@ pub(super) fn render(value: &Value, details: bool, out: &mut impl Write) -> Resu
         }
     } else if value.get("manifest").is_some() {
         manifest(&value["manifest"], out)?;
+        substitutions(&value["manifest"]["provenance"]["options"], out)?;
         if let Some(names) = value["references"].as_array() {
             writeln!(out, "Retained references: {}", names.len())?;
         }
@@ -77,6 +78,15 @@ fn task(value: &Value, details: bool, out: &mut impl Write) -> Result<()> {
         field(&value["operation"], "action"),
         field(value, "id")
     )?;
+    let resolved = &value["result"]["manifest"]["provenance"]["options"];
+    substitutions(
+        if resolved.is_object() {
+            resolved
+        } else {
+            &value["operation"]
+        },
+        out,
+    )?;
     if let Some(progress) = value.get("progress").filter(|p| !p.is_null()) {
         writeln!(
             out,
@@ -98,6 +108,25 @@ fn task(value: &Value, details: bool, out: &mut impl Write) -> Result<()> {
             out,
             "Operation: {}",
             escaped(&value["operation"].to_string())
+        )?;
+    }
+    Ok(())
+}
+
+fn substitutions(options: &Value, out: &mut impl Write) -> Result<()> {
+    if options["leet"] == true {
+        writeln!(
+            out,
+            "Substitutions: leet (a/A=4, e/E=3, i/I=1, o/O=0, s/S=5, t/T=7); originals + combined variant"
+        )?;
+    } else if let Some(mappings) = options["substitutions"]
+        .as_array()
+        .filter(|v| !v.is_empty())
+    {
+        writeln!(
+            out,
+            "Substitutions: {}; originals + combined variant",
+            serde_json::to_string(mappings)?
         )?;
     }
     Ok(())
