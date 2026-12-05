@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0 — 2026-12-05
+
+- Show compact preparation status/watch with entry and saving percentages, elapsed time and a final summary. Keep options/task identity once and retain JSON/details.
+- Standardize the catalog filter as `--catalog-id`; remove `wordlists catalog --id` without an alias. Clarify preparation and polling options.
+
 ## 0.5.0 — 2026-12-04
 
 - Add mutually exclusive `wordlists prepare --leet` and repeatable `--substitute FROM=TO` options.

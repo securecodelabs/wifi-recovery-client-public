@@ -71,6 +71,9 @@ fn manifest(value: &Value, out: &mut impl Write) -> Result<()> {
 }
 
 fn task(value: &Value, details: bool, out: &mut impl Write) -> Result<()> {
+    if !details && value["operation"]["action"] == "prepare" {
+        return super::preparation::render(value, out);
+    }
     writeln!(
         out,
         "{} · Library {} · {}",

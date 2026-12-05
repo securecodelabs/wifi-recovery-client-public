@@ -16,6 +16,7 @@ pub struct Options {
     pub json: bool,
     #[arg(long, global = true, conflicts_with = "json")]
     pub details: bool,
+    /// Seconds between watch requests (0.1–3600); independent of engine progress emission.
     #[arg(long, default_value="2", global=true, value_parser=interval)]
     pub poll_interval: f64,
     #[command(subcommand)]
@@ -206,7 +207,7 @@ pub struct Resume {
 pub enum Wordlists {
     Catalog {
         #[arg(long)]
-        id: Option<String>,
+        catalog_id: Option<String>,
     },
     Files {
         #[arg(long)]
@@ -235,16 +236,19 @@ pub enum Wordlists {
     Prepare {
         #[arg(long)]
         catalog_id: String,
+        /// Ordered case choices, comma-separated or repeated; no duplicates. Capitalize uppercases the first character and lowercases the rest.
         #[arg(long, required=true, value_delimiter=',', value_parser=["original","lower","capitalize","upper"])]
         case: Vec<String>,
+        /// After casing: original keeps native spelling; ascii maps Lithuanian letters (skipping unmapped non-ASCII); both keeps both.
         #[arg(long, value_parser=["original","ascii","both"])]
         transliteration: String,
-        /// Keep originals and add one leet variant: a/A=4, e/E=3, i/I=1, o/O=0, s/S=5, t/T=7.
+        /// Keep plain forms after casing/transliteration and add one combined leet variant: a/A=4, e/E=3, i/I=1, o/O=0, s/S=5, t/T=7.
         #[arg(long, conflicts_with = "substitute")]
         leet: bool,
         /// Repeatable, case-sensitive ASCII letter=character; all replacements apply together.
         #[arg(long, action = clap::ArgAction::Append)]
         substitute: Vec<String>,
+        /// Positive UTF-8 byte cap on transformed words; omitted means no cap. No minimum or final-password filter.
         #[arg(long)]
         max_word_bytes: Option<u32>,
     },
@@ -253,6 +257,7 @@ pub enum Wordlists {
         #[arg(long)]
         yes: bool,
     },
+    /// Show the latest task. Ctrl+C during watch detaches without cancelling server work.
     Task {
         #[arg(long)]
         watch: bool,

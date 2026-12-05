@@ -55,8 +55,8 @@ fn prepare_transports_explicit_substitutions_and_renders_the_preset() {
         .unwrap();
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("a/A=4, e/E=3, i/I=1, o/O=0, s/S=5, t/T=7"));
-    assert!(text.contains("originals + combined variant"));
+    assert!(text.contains("Options: original case · native + ASCII · leet"));
+    assert!(!text.contains("a/A=4"));
     assert_eq!(successful(call(&url, &["wordlists", "task"])), task);
     worker.join().unwrap();
     let mut args = base.to_vec();
@@ -131,6 +131,195 @@ fn client_executable() -> std::ffi::OsString {
 fn system() -> Value {
     json!({"contract":2,"sample_age_ms":"0","source":"linux_proc_and_amd_sysfs",
         "resources":{"sampled_at_ms":"1","gpus":[],"gpu_mapping":"single_amd_device_or_unknown"}})
+}
+
+fn preparation_task() -> Value {
+    json!({"id":ID,"state":"running","created_at_ms":"1000","updated_at_ms":"3000",
+        "operation":{"action":"prepare","catalog_id":"lt","case":["original"],
+        "transliteration":"ascii","leet":true},
+        "progress":{"phase":"Prepare dictionary forms","done":120,"total":null,"unit":"forms",
+        "entries":{"done":1,"total":4}}})
+}
+
+fn human_call(url: &str, args: &[&str]) -> Output {
+    Command::new(client_executable())
+        .args(["--server", url])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn preparation_submission_and_status_share_the_compact_view() {
+    let task = preparation_task();
+    let (url, worker) = server(vec![
+        exchange("POST", "/v2/library/tasks", task.clone()),
+        exchange("GET", "/v2/library/task", task),
+    ]);
+    let submitted = human_call(
+        &url,
+        &[
+            "wordlists",
+            "prepare",
+            "--catalog-id",
+            "lt",
+            "--case",
+            "original",
+            "--transliteration",
+            "ascii",
+            "--leet",
+        ],
+    );
+    let status = human_call(&url, &["wordlists", "task"]);
+    assert!(submitted.status.success() && status.status.success());
+    assert_eq!(submitted.stdout, status.stdout);
+    assert!(
+        String::from_utf8(status.stdout)
+            .unwrap()
+            .contains("Preparing entries: 25.0%")
+    );
+    worker.join().unwrap();
+}
+
+#[test]
+fn preparation_watch_is_compact_but_json_and_details_keep_every_snapshot() {
+    for mode in [None, Some("--json"), Some("--details")] {
+        let task = preparation_task();
+        let mut heartbeat = task.clone();
+        heartbeat["updated_at_ms"] = "4000".into();
+        let mut finished = heartbeat.clone();
+        finished["state"] = "completed".into();
+        finished["result"] = json!({"manifest":{"id":"wordlist-id","lines":30,"bytes":300}});
+        let snapshots = [task, heartbeat, finished];
+        let (url, worker) = server(
+            snapshots
+                .iter()
+                .map(|value| exchange("GET", "/v2/library/task", value.clone()))
+                .collect(),
+        );
+        let mut args = vec!["--poll-interval", "0.1", "wordlists", "task", "--watch"];
+        args.extend(mode);
+        let output = human_call(&url, &args);
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        match mode {
+            Some("--json") => assert_eq!(
+                text.lines()
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                    .collect::<Vec<_>>(),
+                snapshots
+            ),
+            Some("--details") => {
+                assert_eq!(text.matches(ID).count(), 3);
+                assert_eq!(text.matches("a/A=4").count(), 3);
+            }
+            _ => {
+                assert_eq!(text.matches(ID).count(), 1);
+                assert_eq!(text.matches("Preparing entries:").count(), 1);
+                assert_eq!(text.matches("Completed").count(), 1);
+                assert!(text.contains("Wordlist ID: wordlist-id"));
+            }
+        }
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn preparation_watch_preserves_terminal_codes_identity_and_disconnect_errors() {
+    for (state, code) in [
+        ("completed", 0),
+        ("failed", 13),
+        ("cancelled", 11),
+        ("interrupted", 11),
+    ] {
+        let mut task = preparation_task();
+        task["state"] = state.into();
+        let (url, worker) = server(vec![exchange("GET", "/v2/library/task", task)]);
+        let output = human_call(&url, &["wordlists", "task", "--watch"]);
+        assert_eq!(output.status.code(), Some(code));
+        assert!(
+            !String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("Preparing entries:")
+        );
+        worker.join().unwrap();
+    }
+    let task = preparation_task();
+    let mut other = task.clone();
+    other["id"] = "22345678-1234-4234-8234-123456789abc".into();
+    for responses in [vec![task.clone(), other], vec![task]] {
+        let (url, worker) = server(
+            responses
+                .into_iter()
+                .map(|value| exchange("GET", "/v2/library/task", value))
+                .collect(),
+        );
+        let output = human_call(
+            &url,
+            &["--poll-interval", "0.1", "wordlists", "task", "--watch"],
+        );
+        assert!(!output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .matches("Task:")
+                .count(),
+            1
+        );
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn catalog_selector_is_explicit_and_unfiltered_listing_still_works() {
+    let (url, worker) = server(vec![
+        exchange("GET", "/v2/library/catalog/lt", json!({"info":{}})),
+        exchange("GET", "/v2/library/catalog", json!({"entries":[]})),
+    ]);
+    successful(call(&url, &["wordlists", "catalog", "--catalog-id", "lt"]));
+    successful(call(&url, &["wordlists", "catalog"]));
+    worker.join().unwrap();
+    assert_eq!(
+        call(
+            "http://127.0.0.1:1",
+            &["wordlists", "catalog", "--id", "lt"]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn ctrl_c_detaches_preparation_watch_without_a_cancel_request() {
+    let (url, worker) = server(vec![exchange(
+        "GET",
+        "/v2/library/task",
+        preparation_task(),
+    )]);
+    let mut child = Command::new(client_executable())
+        .args([
+            "--server",
+            &url,
+            "--poll-interval",
+            "30",
+            "wordlists",
+            "task",
+            "--watch",
+        ])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    worker.join().unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(child.wait().unwrap().code(), Some(130));
 }
 
 struct Exchange {

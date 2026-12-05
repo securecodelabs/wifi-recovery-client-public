@@ -6,7 +6,9 @@ use uuid::Uuid;
 
 mod human;
 mod library;
+mod preparation;
 mod preview;
+pub(crate) use preparation::PreparationWatch;
 mod recovery_result;
 mod status;
 

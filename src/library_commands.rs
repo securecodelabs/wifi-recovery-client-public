@@ -29,8 +29,10 @@ pub async fn run(
         };
     }
     let value = match command {
-        Wordlists::Catalog { id: None } => api.get("v2/library/catalog").await?,
-        Wordlists::Catalog { id: Some(id) } => {
+        Wordlists::Catalog { catalog_id: None } => api.get("v2/library/catalog").await?,
+        Wordlists::Catalog {
+            catalog_id: Some(id),
+        } => {
             api.get(&format!("v2/library/catalog/{}", component(&id)?))
                 .await?
         }
@@ -95,6 +97,7 @@ fn operation_body(operation: Wordlists) -> Result<Value> {
 
 async fn watch(api: &Api, json: bool, details: bool, interval: f64) -> Result<u8> {
     let mut id = None;
+    let mut preparation = output::PreparationWatch::default();
     loop {
         let value = api.get("v2/library/task").await?;
         ensure!(!value.is_null(), "No library task exists");
@@ -106,7 +109,11 @@ async fn watch(api: &Api, json: bool, details: bool, interval: f64) -> Result<u8
             "The latest task changed; this watch has finished"
         );
         id = Some(current.to_owned());
-        output::print_for(&value, json, details, api.server())?;
+        if !json && !details && value["operation"]["action"] == "prepare" {
+            preparation.render(&value, &mut std::io::stdout().lock())?;
+        } else {
+            output::print_for(&value, json, details, api.server())?;
+        }
         match value["state"].as_str() {
             Some("completed") => return Ok(0),
             Some("cancelled" | "interrupted") => return Ok(11),
