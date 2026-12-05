@@ -1,6 +1,6 @@
 # WiFi recovery CLI
 
-Version **0.5.0**. See the [matched v2 releases, examples and upgrade procedure](docs/v2-release.md).
+Version **0.6.0**. See the [matched v2 releases, examples and upgrade procedure](docs/v2-release.md).
 
 A Rust command-line client for HTTP contract v2 of `wifi-recovery-api`. It submits explicit PCAPNG/PCAP/HC22000 wordlist, mask, append and prepend searches, monitors jobs and Linux/AMD resources, stops and resumes work, and exports verified results. There are no login or token commands and no full-screen TUI.
 
@@ -172,6 +172,7 @@ Use matched v2 API/engine binaries. Existing v2 storage is retained; only a firs
 
 ```sh
 wifi-recovery-client wordlists catalog
+wifi-recovery-client wordlists catalog --catalog-id libreoffice-lt
 wifi-recovery-client wordlists download --catalog-id libreoffice-lt
 wifi-recovery-client wordlists task --watch
 wifi-recovery-client wordlists prepare --catalog-id libreoffice-lt --case original,capitalize --transliteration both
@@ -187,12 +188,39 @@ Preparation returns a registered version; use its ID directly. For other catalog
 Preparation options: use `--leet` for the fixed mappings
 `a/A=4`, `e/E=3`, `i/I=1`, `o/O=0`, `s/S=5`, `t/T=7`, or repeat
 `--substitute 'o=0' --substitute 'a=4'` for custom case-sensitive mappings.
-These options are mutually exclusive. Originals are retained alongside one
+These options are mutually exclusive. Plain forms after casing/transliteration are retained alongside one
 combined variant; there is no expansion of all partial combinations.
-Casing/transliteration happen first. Task/info display the mappings and JSON
+Casing/transliteration happen first. Task `--details` and wordlist info display the mappings, and JSON
 retains the manifest's canonical mapping list. The resulting ID works with the
 existing `--mode wordlist`, `append` and `prepend` commands, including `?d{0,4}`.
 Use helper 0.9.0 and API 0.4.0 or newer for these options.
+
+`--case` accepts ordered comma-separated or repeated choices without duplicates.
+`--transliteration original` keeps native spelling, `ascii` keeps Lithuanian ASCII
+spellings, and `both` keeps both; unsupported non-ASCII variants are skipped in
+ASCII mode. `--max-word-bytes N` is an optional positive UTF-8 byte limit after
+transformation; zero is invalid. Omitting it adds no preparation length cap.
+Server disk/output limits and final recovery password-length rules still apply.
+
+Preparation status and watch print the selected options and task ID once, then
+completed-entry percentage, expanded forms and elapsed time. Entries vary in cost,
+so the percentage is not a time estimate. Saving has a separate byte percentage;
+finalization remains running until the API confirms completion. The final summary
+shows unique words, size and the reusable wordlist ID. Short phases may be missed
+between polls. Missing totals stay count-only; failed/cancelled tasks never display
+a success summary. Other task views are unchanged.
+
+`--json` emits complete snapshots every poll; `--details` retains diagnostic output.
+`--poll-interval` controls seconds between completed watch requests (default 2,
+range 0.1–3600), separately from engine `--progress-interval`. For quieter long runs:
+
+```sh
+wifi-recovery-client --poll-interval 30 wordlists task --watch
+```
+
+This also delays completion detection. Ctrl+C or a lost connection only detaches
+watch; use `wordlists cancel TASK_ID` to cancel the server operation. The catalog
+filter is `--catalog-id`; the former `wordlists catalog --id` spelling is rejected.
 
 ```powershell
 & $client wordlists prepare --catalog-id libreoffice-lt --case original,capitalize --transliteration both --leet
