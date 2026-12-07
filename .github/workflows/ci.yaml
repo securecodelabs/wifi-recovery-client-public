@@ -47,6 +47,9 @@ jobs:
           $env:WIFI_TEST_CLIENT = (Resolve-Path "./target/release/wifi-recovery-client$suffix").Path
           cargo +1.93.0 test --locked --test http_cli
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Candidate client with the real CPU service
+        if: runner.os == 'Linux'
+        run: bash .github/service-contract.sh target/release/wifi-recovery-client
   security:
     runs-on: ubuntu-26.04
     timeout-minutes: 20

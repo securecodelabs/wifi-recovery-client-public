@@ -10,4 +10,14 @@ Linux runs `bash .github/security.sh` locally and in CI. It installs checksum-pi
 
 CI uses hosted Linux, and the CLI additionally uses hosted Windows. Workflows pin action SHAs, use minimal permissions, bound job time and retain redacted reports for seven days. Weekly checks refresh advisory results; Dependabot groups ordinary dependency changes. CPU engine integration tests do not imply GPU coverage.
 
-Only an explicit release request authorizes tags, repository publication or the manual release workflow. Ordinary builds, tests and commits are local operations. Release assets are one executable and its checksum, with source revision in release notes. Docker and deployment assets are outside scope.
+Only an explicit release request authorizes tags, repository publication or the manual release workflow. Ordinary builds, tests and commits are local operations. Each release builds and tests Linux and Windows amd64 executables before publishing both with their checksums and source revision. An interrupted draft can be retried; published releases are immutable. Docker and deployment assets are outside scope.
+
+Linux CI also runs `.github/service-contract.sh /path/to/candidate-client` against
+checksum-pinned API 0.4.1, engine 0.18.0, converter/generator 0.4.1 and wordlists
+0.10.2 binaries. It uses the deployment project's acceptance suite at a fixed
+commit, an isolated temporary API, CPU recovery and synthetic inputs. This tests
+the client being changed, including PCAP/PCAPNG submission, mask/wordlist/hybrid
+searches, preparation, leetspeak, status/results, stop/resume and restart. Release
+builds repeat the gate against the packaged Linux executable before uploading it.
+The pins live in the script and must be reviewed together when changing the
+supported service set. No running service or GPU host is used by this check.
